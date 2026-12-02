@@ -68,6 +68,7 @@ V3_PANEL = 24.0
 V3_TABLE_TOP, V3_TABLE_BOTTOM = 27.0, 84.5
 V3_DIGIT_Y0, V3_DIGIT_PITCH = 41.8, 4.4
 V3_DIGIT_COL_PITCH = 7.4
+V3_TEST_CODE_DIGITS = 4
 V3_SET_ROWS = 10          # set-code bubbles per column; a second column holds codes 11-20
 MAX_SET_CODES = 2 * V3_SET_ROWS
 
@@ -110,17 +111,26 @@ def _create_layout_v3(config: dict[str, Any]) -> SheetLayout:
             bubbles.append(Bubble("answer", str(number), option, x, y))
             if row == 0:
                 olabs.append((option, x, start_y - 2.7))
-    # Header table: [name/test details][set code][roll number]
+    # Header table: [student name][test code][set code][roll number]
     digits = int(sheet["roll_number_digits"])
+    test_code_digits = V3_TEST_CODE_DIGITS
     multi_set = len(sheet["set_codes"]) > 1
     roll_w = 6.2 + (digits - 1) * V3_DIGIT_COL_PITCH + 4.0
     set_columns = -(-len(sheet["set_codes"]) // V3_SET_ROWS)
     set_w = (6.2 + (set_columns - 1) * V3_DIGIT_COL_PITCH + 4.0) if multi_set else 0.0
-    name_w = (right - left) - roll_w - set_w
+    test_code_w = 6.2 + (test_code_digits - 1) * V3_DIGIT_COL_PITCH + 4.0
+    name_w = (right - left) - roll_w - set_w - test_code_w
     if name_w < 60.0:
         raise ValueError("Too many roll number digits for the sheet header")
-    set_x = left + name_w
+    test_code_x = left + name_w
+    set_x = test_code_x + test_code_w
     roll_x = set_x + set_w
+    test_code_cols = []
+    for position in range(test_code_digits):
+        x = test_code_x + 6.2 + position * V3_DIGIT_COL_PITCH
+        test_code_cols.append(x)
+        for digit in range(10):
+            bubbles.append(Bubble("test_code", str(position), str(digit), x, V3_DIGIT_Y0 + digit * V3_DIGIT_PITCH))
     roll_cols = []
     for position in range(digits):
         x = roll_x + 6.2 + position * V3_DIGIT_COL_PITCH
@@ -132,12 +142,13 @@ def _create_layout_v3(config: dict[str, Any]) -> SheetLayout:
             bubbles.append(Bubble("set", "0", str(code), set_x + 6.2 + (idx // V3_SET_ROWS) * V3_DIGIT_COL_PITCH,
                                   V3_DIGIT_Y0 + (idx % V3_SET_ROWS) * V3_DIGIT_PITCH))
     name_box = None
-    identity = [("ROLL NUMBER", roll_x, V3_TABLE_TOP)]
+    identity = [("TEST CODE", test_code_x, V3_TABLE_TOP), ("ROLL NUMBER", roll_x, V3_TABLE_TOP)]
     if "name" in sheet.get("fields", []):
         name_box = (left + 2.0, 32.5, name_w - 4.0, 10.0, 22)
         identity.append(("NAME", left + 2.0, 38.0))
     regions = {
         "left": left, "right": right, "name_w": name_w, "set_columns": set_columns,
+        "test_code_x": test_code_x, "test_code_w": test_code_w, "test_code_cols": test_code_cols,
         "set_x": set_x, "set_w": set_w, "roll_x": roll_x, "roll_w": roll_w,
         "roll_cols": roll_cols, "start_y": start_y, "pitch_y": pitch_y, "col_x0": col_x0,
         "col_width": col_width, "panel_x": left, "panel_w": V3_PANEL, "bottom": bottom,

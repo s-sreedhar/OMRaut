@@ -25,6 +25,7 @@ class ReadResult:
     preview_path: str = ""
     thresholds: dict[str, float | str] = field(default_factory=dict)
     student_name: str = ""
+    test_code: str | None = None
 
     @property
     def requires_review(self) -> bool:
@@ -447,6 +448,12 @@ def read_image(image: str | Path | np.ndarray, config: dict[str, Any], *, mark_t
         set_code = decoded.get("set:0")
         if set_code is None:
             flags.append({"kind": "invalid_set", "message": "Test set is blank or ambiguous"})
+    test_code_positions = sorted({int(b.index) for b in layout.bubbles if b.group == "test_code"})
+    if test_code_positions:
+        tc_raw = "".join(decoded.get(f"test_code:{pos}") or "?" for pos in test_code_positions)
+        test_code = None if "?" in tc_raw else tc_raw
+    else:
+        test_code = None
     scanned_name, name_confidence = recognize_name_detail(measure, config, layout)
     thresholds: dict[str, float | str] = {"pixel_intensity": pixel_threshold, "strong_intensity": strong_threshold,
                                           "mark_density": threshold, "partial_density": partial_floor,
@@ -454,4 +461,4 @@ def read_image(image: str | Path | np.ndarray, config: dict[str, Any], *, mark_t
     if scanned_name:
         thresholds["name_confidence"] = round(name_confidence, 3)
     return ReadResult(path, answers, roll, set_code, scores, flags, aligned,
-                      thresholds=thresholds, student_name=scanned_name)
+                      thresholds=thresholds, student_name=scanned_name, test_code=test_code)

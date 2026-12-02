@@ -87,37 +87,32 @@ def draw_page(pdf: Any, layout: SheetLayout, config: dict[str, Any], logo_info: 
     rect(left, top, right - left, bottom - top, width=0.9)
     line(left, top + 4.5, right, top + 4.5, 0.6)
     multi_set = r["set_w"] > 0
-    for x in [*([r["set_x"]] if multi_set else []), r["roll_x"]]:
+    for x in [r["test_code_x"], *([r["set_x"]] if multi_set else []), r["roll_x"]]:
         line(x, top, x, bottom, 0.6)
     mid = lambda x, w: x + w / 2
-    label("NAME / TEST DETAILS", mid(left, r["name_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
+    label("STUDENT NAME", mid(left, r["name_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
+    label("TEST CODE", mid(r["test_code_x"], r["test_code_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
     if multi_set:
         label("SET CODE", mid(r["set_x"], r["set_w"]), top + 3.1, 4.6, font="Helvetica-Bold", color=BRAND, align="center")
     label("ROLL NUMBER", mid(r["roll_x"], r["roll_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
 
-    # Candidate name (hand-written, optionally read by OCR) and test details.
-    inner_w = r["name_w"] - 6.0
+    # Candidate name (hand-written, optionally read by OCR) and signature; exam name is omitted from the sheet.
     if layout.name_box is not None:
         bx, by, bw, bh, cells = layout.name_box
         rect(bx, by, bw, bh, stroke=BRAND_LINE, width=0.8)
         for cell in range(1, cells):
             line(bx + bw * cell / cells, by, bx + bw * cell / cells, by + bh, 0.3, BRAND_SOFT)
         label("Write your name in block letters, one letter per box", bx, by + bh + 2.6, 4.4, color=BRAND)
-    cx = mid(left, r["name_w"])
-    title, size = fit(config["test"]["title"], inner_w, 10.5, "Helvetica-Bold", 6.5)
-    label(title, cx, 53.0, size, font="Helvetica-Bold", align="center")
-    subjects, size = fit(", ".join(config["test"]["subjects"]), inner_w, 7.5, "Helvetica", 5.5)
-    label(subjects, cx, 58.0, size, align="center")
-    label(str(config["test"].get("date", "")), cx, 62.4, 6.5, align="center")
-    sig_top = 66.0
+    sig_top = 56.0
     rect(left + 2.0, sig_top, r["name_w"] - 4.0, bottom - 2.0 - sig_top, stroke=BRAND_LINE, width=0.6)
     label("SIGNATURE OF CANDIDATE", left + 3.5, sig_top + 3.0, 4.4, font="Helvetica-Bold", color=BRAND)
 
-    # Write-in squares above the set / roll bubbles.
+    # Write-in squares above the test code / set / roll bubbles.
     def squares(xs: list[float]) -> None:
         for x in xs:
             rect(x - 2.75, 32.5, 5.5, 5.5, stroke=BRAND_LINE, width=0.7)
 
+    squares(list(r["test_code_cols"]))
     squares(list(r["roll_cols"]))
     if multi_set:
         squares(sorted({b.x for b in layout.bubbles if b.group == "set"}))

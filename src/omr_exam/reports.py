@@ -80,6 +80,8 @@ def _name_with_email(row: dict[str, Any], style: Any, name: str | None = None) -
     email = str(row.get("email") or "").strip()
     if not email:
         return Paragraph(escape(name), style) if name and style is not None else name
+    if not name:
+        return Paragraph(f"<font size='6.5' color='#52606d'>{escape(email)}</font>", style)
     return Paragraph(f"{escape(name)}<br/><font size='6.5' color='#52606d'>{escape(email)}</font>", style)
 
 
@@ -272,8 +274,8 @@ def item_analysis(config: dict[str, Any], records: list[dict[str, Any]], set_cod
 
 
 def export_csv(config: dict[str, Any], records: list[dict[str, Any]], output: str | Path) -> Path:
-    _require_exportable(config, records)
     rows = class_results(config, records)
+    _require_exportable(config, records, rows=rows)
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     question_ids = [str(question["id"]) for question in config["questions"]]
@@ -316,7 +318,7 @@ def export_xlsx(config: dict[str, Any], records: list[dict[str, Any]], output: s
     sheet.auto_filter.ref = sheet.dimensions
     for col_idx, column in enumerate(sheet.columns, 1):
         letter = column[0].column_letter
-        if col_idx <= 15:
+        if col_idx <= 16:
             max_length = max(len(str(cell.value or "")) for cell in column)
             sheet.column_dimensions[letter].width = min(max(max_length + 2, 10), 32)
         else:
@@ -470,9 +472,10 @@ def topic_analysis(config: dict[str, Any], records: list[dict[str, Any]]) -> lis
     rows = class_results(config, records)
     question_meta = {str(question["id"]): question for question in config["questions"]}
     aggregates: dict[tuple[str, str], dict[str, Any]] = {}
-    for row in rows:
+    for index, row in enumerate(rows):
         if row["review_required"] or row.get("total") is None:
             continue
+        student = str(row.get("roll_number") or f"__row_{index}")
         q_subject = _subject_for_question(config, row.get("set_code"))
         by_id = {str(item["question"]): item for item in row["questions"]}
         for question_id, meta in question_meta.items():
@@ -480,7 +483,7 @@ def topic_analysis(config: dict[str, Any], records: list[dict[str, Any]]) -> lis
             group = (section_label, str(meta.get("topic", "")))
             record = aggregates.setdefault(group, {"section": group[0], "topic": group[1], "question_ids": set(), "student_scores": defaultdict(float)})
             record["question_ids"].add(question_id)
-            record["student_scores"][row.get("roll_number", "")] += float(by_id.get(question_id, {}).get("points", 0))
+            record["student_scores"][student] += float(by_id.get(question_id, {}).get("points", 0))
     output = []
     for record in sorted(aggregates.values(), key=lambda x: (x["section"], x["topic"])):
         scores = record["student_scores"]
@@ -606,7 +609,7 @@ def export_student_scorecards_pdf(config: dict[str, Any], records: list[dict[str
     from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Paragraph, Spacer, PageBreak
     from xml.sax.saxutils import escape
     rows = class_results(config, records)
-    _require_exportable(config, records)
+    _require_exportable(config, records, rows=rows)
     path = Path(output)
     path.parent.mkdir(parents=True, exist_ok=True)
     doc = SimpleDocTemplate(str(path), pagesize=A4, title=f"{config['test']['title']} student scorecards")
@@ -622,7 +625,7 @@ def export_student_scorecards_pdf(config: dict[str, Any], records: list[dict[str
         content.extend(_pdf_header_with_logo(
             [Paragraph(escape(config["test"]["title"]), styles["ReportTitle"]),
              Paragraph(escape(f"{', '.join(config['test']['subjects'])} · {config['test']['date']}"), styles["Normal"]),
-             Paragraph(escape(f"Score {row.get('total')} · Rank {row.get('rank')} · Correct {row.get('correct')} · Incorrect {row.get('incorrect')} · Blank {row.get('blank')}"), styles["Normal"]),
+             Paragraph(escape(f"Score {_fmt_score(row.get('total'))} · Rank {row.get('rank')} · Correct {row.get('correct')} · Incorrect {row.get('incorrect')} · Blank {row.get('blank')}"), styles["Normal"]),
              Paragraph(escape(_source_line(row)), styles["ReportMuted"])],
             doc.width, logo_data,
         ))
@@ -751,8 +754,8 @@ def export_subject_score_list_pdf(config: dict[str, Any], records: list[dict[str
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer
     from xml.sax.saxutils import escape
 
-    _require_exportable(config, records)
     rows = class_results(config, records)
+    _require_exportable(config, records, rows=rows)
     subjects = _all_test_subjects(config)
     path = Path(output); path.parent.mkdir(parents=True, exist_ok=True)
     doc = SimpleDocTemplate(str(path), pagesize=landscape(A4), leftMargin=22, rightMargin=22, topMargin=24, bottomMargin=24,
@@ -771,8 +774,9 @@ def export_subject_score_list_pdf(config: dict[str, Any], records: list[dict[str
         by_subject = _student_subject_scores(row, _subject_for_question(config, row.get("set_code")))
         filename, _page, imported_at = source_file_details(row)
         data.append([row.get("rank"), row.get("roll_number"), _name_with_email(row, styles["ReportSmall"]), *
-                     ([row.get("set_code") or ""] if multi_set else []), *
-                     [filename, imported_at], *[round(by_subject.get(subject, 0), 2) for subject in subjects], row.get("total"), row.get("percent")])
+                     ([row.get("set_code") or ""] if multi_set else []),
+                     Paragraph(escape(filename), styles["ReportSmall"]), Paragraph(escape(imported_at), styles["ReportSmall"]),
+                     *[round(by_subject.get(subject, 0), 2) for subject in subjects], _fmt_score(row.get("total")), row.get("percent")])
     first_widths = [34, 58, 118, *([30] if multi_set else []), 128, 92]
     widths = first_widths + [max(46, min(64, 430 / max(1, len(subjects))))] * len(subjects) + [52, 42]
     content.append(_styled_table(data, widths, repeat=1, font_size=7))
@@ -851,8 +855,8 @@ def export_subsection_pdf(config: dict[str, Any], records: list[dict[str, Any]],
     from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, PageBreak
     from xml.sax.saxutils import escape
 
-    _require_exportable(config, records)
     rows = class_results(config, records)
+    _require_exportable(config, records, rows=rows)
     meta = {int(question["id"]): question for question in config["questions"]}
     path = Path(output); path.parent.mkdir(parents=True, exist_ok=True)
     doc = SimpleDocTemplate(str(path), pagesize=A4, leftMargin=30, rightMargin=30, topMargin=28, bottomMargin=28,
@@ -915,7 +919,8 @@ def export_item_statistics_pdf(config: dict[str, Any], records: list[dict[str, A
     colors, styles = _pdf_styles()
     logo_data = load_pdf_logo(logo)
     score_summary = (f"Students {stats['students']}  |  Mean {stats['mean']}  |  Median {stats['median']}  |  SD {stats['stdev']}  |  "
-                     f"High {stats['high']}  |  Low {stats['low']}  |  Pass rate {stats['pass_rate']}%  |  KR-20 {stats['reliability']}")
+                     f"High {stats['high']}  |  Low {stats['low']}  |  Pass rate {stats['pass_rate']}%  |  "
+                     f"KR-20 {stats['reliability'] if stats['reliability'] is not None else '—'}")
     content = _pdf_header_with_logo(
         [Paragraph("TEST ITEM ANALYSIS", styles["ReportTitle"]),
          Paragraph(escape(f"{config['test']['title']}  |  {', '.join(config['test']['subjects'])}  |  {config['test']['date']}"), styles["Normal"]),
@@ -929,7 +934,8 @@ def export_item_statistics_pdf(config: dict[str, Any], records: list[dict[str, A
         distribution = distractors[qid]
         expected = (config["sets"][next(iter(config["sets"]))]["answer_key"].get(str(qid))
                     if len(config["sets"]) == 1 else None)
-        data.append([qid, topic.get("section", ""), topic.get("topic", ""), expected or "by set",
+        data.append([qid, Paragraph(escape(str(topic.get("section", ""))), styles["ReportSmall"]),
+                     Paragraph(escape(str(topic.get("topic", ""))), styles["ReportSmall"]), expected or "by set",
                      item["correct_count"], item["attempted"], "-" if item["difficulty"] is None else f"{item['difficulty']:.0%}",
                      "-" if item["discrimination"] is None else f"{item['discrimination']:+.0%}",
                      *[distribution.get(f"option_{option}", 0) for option in config["sheet"]["options"]], distribution.get("blank", 0)])
@@ -954,6 +960,7 @@ def export_assessment_pdf(config: dict[str, Any], records: list[dict[str, Any]],
     eligible = _eligible(config, records, rows=rows)
     stats = summary_stats(config, records, rows=rows)
     subjects = _all_test_subjects(config)
+    overall_maximum = max_score(config)
 
     default_maxima = subject_max_scores(config, None)
     maxima_by_set = {code: subject_max_scores(config, code) for code in config.get("sets", {})}
@@ -1001,7 +1008,7 @@ def export_assessment_pdf(config: dict[str, Any], records: list[dict[str, Any]],
             [Paragraph("TEST PERFORMANCE ANALYSIS", styles["ReportTitle"]),
              Paragraph(escape(f"{config['test']['title']}  |  {', '.join(subjects)}  |  {config['test']['date']}"), styles["Normal"]),
              Paragraph(escape(f"{row.get('student_name') or 'Student'} [{row.get('roll_number')}]  |  Class {row.get('class_name') or config['test']['class']}" + (f"  |  Set {row.get('set_code')}" if len(config["sheet"]["set_codes"]) > 1 else "") + _email_suffix(row)), styles["Heading2"]),
-             Paragraph(escape(f"Score {row.get('total')}/{max_score(config)} ({row.get('percent')}%)  |  Rank {row.get('rank')}  |  Percentile {row.get('percentile')}%"), styles["Heading3"]),
+             Paragraph(escape(f"Score {_fmt_score(row.get('total'))}/{overall_maximum:g} ({row.get('percent')}%)  |  Rank {row.get('rank')}  |  Percentile {row.get('percentile')}%"), styles["Heading3"]),
              Paragraph(escape(f"Candidates {stats['students']}  |  Average {stats['mean']}  |  High {stats['high']}  |  Low {stats['low']}  |  Pass rate {stats['pass_rate']}%"), styles["ReportMuted"]),
              Paragraph(escape(_source_line(row)), styles["ReportMuted"])],
             doc.width, logo_data,
@@ -1178,11 +1185,11 @@ def export_json(config: dict[str, Any], records: list[dict[str, Any]], output: s
         source_file, page, imported_at_utc = source_file_details(row)
         formatted_rows.append({
             "rank": row["rank"],
-            "roll_number": row.get("roll_number", ""),
-            "student_name": row.get("student_name", ""),
-            "email": row.get("email", ""),
-            "class_name": row.get("class_name", ""),
-            "set_code": row.get("set_code", ""),
+            "roll_number": row.get("roll_number") or "",
+            "student_name": row.get("student_name") or "",
+            "email": row.get("email") or "",
+            "class_name": row.get("class_name") or "",
+            "set_code": row.get("set_code") or "",
             "total": row.get("total"),
             "percent": row.get("percent"),
             "percentile": row.get("percentile"),

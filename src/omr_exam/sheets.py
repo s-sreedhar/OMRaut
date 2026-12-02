@@ -34,7 +34,7 @@ def generate_sheet_pdf(config: dict[str, Any], output: str | Path, count: int = 
     path.parent.mkdir(parents=True, exist_ok=True)
     page_size = (layout.width * MM, layout.height * MM)
     pdf = canvas.Canvas(str(path), pagesize=page_size, pageCompression=1)
-    pdf.setTitle(f"{config['test']['title']} - OMR answer sheet")
+    pdf.setTitle("OMR answer sheet")
     logo_info = logo_image_reader(logo)
 
     def xy(x: float, y_top: float) -> tuple[float, float]:

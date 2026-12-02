@@ -74,12 +74,19 @@ def test_long_text_logo_and_field_variants_do_not_overlap(tmp_path):
 def test_qualifyias_format_header_footer_and_fields(tmp_path):
     config = build_from_template(TEMPLATES[7], title="FLT 1", class_name="UPSC", subjects=["GS"])
     path = generate_sheet_pdf(config, tmp_path / "q.pdf")
-    text = fitz.open(str(path))[0].get_text()
-    for expected in ("Gandhi Nagar", "Hyderabad, Telangana 500080", "QUALIFY IAS", "SET CODE",
-                     "ROLL NUMBER", "SIGNATURE OF INVIGILATOR"):
+    doc = fitz.open(str(path))
+    text = doc[0].get_text()
+    for expected in ("Gandhi Nagar", "Hyderabad, Telangana 500080", "QUALIFY IAS", "STUDENT NAME",
+                     "TEST CODE", "SET CODE", "ROLL NUMBER", "SIGNATURE OF INVIGILATOR"):
         assert expected in text
     assert "CLASS" not in text
-    page = fitz.open(str(path))[0]
+    assert "FLT 1" not in text
+    assert "FLT 1" not in (doc.metadata.get("title") or "")
+    page = doc[0]
     assert page.rect.width == pytest.approx(595.28, abs=0.5) and page.rect.height == pytest.approx(841.89, abs=0.5)
-    assert len([b for b in __import__("omr_exam.layout", fromlist=["x"]).create_layout(config).bubbles
-                if b.group == "subject"]) == 0
+    layout = __import__("omr_exam.layout", fromlist=["x"]).create_layout(config)
+    assert len([b for b in layout.bubbles if b.group == "subject"]) == 0
+    tc_bubbles = [b for b in layout.bubbles if b.group == "test_code"]
+    assert len(tc_bubbles) == 40
+    assert {b.index for b in tc_bubbles} == {"0", "1", "2", "3"}
+    assert {b.value for b in tc_bubbles} == {str(d) for d in range(10)}

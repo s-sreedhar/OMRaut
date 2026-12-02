@@ -34,6 +34,8 @@ def _filled_sheet(tmp_path):
     fill("answer", 2, "C")
     for position, digit in enumerate("1234"):
         fill("roll", position, digit)
+    for position, digit in enumerate("4829"):
+        fill("test_code", position, digit)
     fill("set", 0, "A")
     document.close()
     return config, image
@@ -43,6 +45,7 @@ def test_generator_reader_flags_double_marks_and_correct_answers(tmp_path):
     config, image = _filled_sheet(tmp_path)
     result = read_image(image, config)
     assert result.answers == {"1": "B", "2": None, "3": None}
+    assert result.test_code == "4829"
     assert result.roll_number == "1234"
     assert result.set_code == "A"
     assert any(flag["kind"] == "multiple" and flag["question"] == "2" for flag in result.flags)

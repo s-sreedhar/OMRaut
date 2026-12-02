@@ -39,7 +39,7 @@ def test_test_builder_customizes_printed_name_and_class_fields():
         validate_config(config)
         identity_labels = create_layout(config).identity_labels
         rendered_fields = {name for name, _x, _y in identity_labels}
-        assert rendered_fields - {"ROLL NUMBER", "SET"} == expected
+        assert rendered_fields - {"ROLL NUMBER", "SET", "TEST CODE"} == expected
 
 
 def test_test_builder_rejects_invalid_column_geometry_before_returning_config():
