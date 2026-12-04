@@ -187,3 +187,31 @@ def test_create_button_works_with_low_filled_sensitivity_and_shows_errors_by_the
     other.attempt_accept()
     assert other.result() != other.DialogCode.Accepted
     assert not other.footer_error.isHidden() and "Cannot create yet" in other.footer_error.text()
+
+
+def test_only_one_new_test_button_is_visible_per_screen(tmp_path):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication, QPushButton
+    from omr_exam.theme import apply_light_theme
+    from omr_exam.ui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    apply_light_theme(app)
+    window = MainWindow(str(tmp_path / "data" / "omr.sqlite3"))
+    window.show()
+
+    def visible_new_test_buttons():
+        app.processEvents()
+        return [b for b in window.findChildren(QPushButton)
+                if b.isVisible() and b.text().strip() in {"New test", "Create a test"}]
+
+    for page in ("dashboard", "tests", "students"):
+        window.show_page(page)
+        assert len(visible_new_test_buttons()) == 1, page
+    window.refresh_tests(window.repo.save_test(_config()))
+    for page in ("dashboard", "tests", "students"):
+        window.show_page(page)
+        assert len(visible_new_test_buttons()) <= 1, page
+    window.show_page("tests")
+    assert visible_new_test_buttons()                      # the Tests page always offers one
+    window.close()

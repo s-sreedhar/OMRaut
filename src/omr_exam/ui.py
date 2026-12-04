@@ -418,6 +418,7 @@ class MainWindow(QMainWindow):
             self._open_latest_batch(load_review=(key == "review"))
         self._current_page = key
         self.pages.setCurrentIndex(self.page_index[key])
+        self._sync_new_test_buttons()
         for name, nav in self.nav_buttons.items():
             nav.setChecked(name == key)
         if key == "dashboard":
@@ -441,6 +442,20 @@ class MainWindow(QMainWindow):
         self.review_badge.setText(str(pending))
         self.review_badge.setVisible(pending > 0)
         self.nav_buttons["review"].setAccessibleDescription(f"{pending} sheets need review" if pending else "")
+
+    def _sync_new_test_buttons(self) -> None:
+        """Show exactly one "New test" action per screen.
+
+        The Tests page has its own button (or, with no tests yet, the empty-state card), and Home
+        shows "Create a test" as its next step until a test exists, so the top-bar button is hidden there.
+        """
+        if not hasattr(self, "new_test_button"):
+            return
+        page = getattr(self, "_current_page", "")
+        has_tests = bool(getattr(self, "_tests_rows", None))
+        self.new_test_button.setVisible(page != "tests" and not (page == "dashboard" and not has_tests))
+        if hasattr(self, "tests_page_new_button"):
+            self.tests_page_new_button.setVisible(has_tests)   # empty state carries the button otherwise
 
     def _set_busy(self, busy: bool) -> None:
         """Lock navigation while a batch is being read so the test cannot change underneath it."""
@@ -521,8 +536,7 @@ class MainWindow(QMainWindow):
         self.dashboard_tests_table.setAccessibleName("Your tests")
         self.dashboard_tests_table.setAccessibleDescription("Saved tests. Double-click or press Enter on a row to open it.")
         self.dashboard_tests_table.setToolTip("Double-click or press Enter on a test to open it")
-        self.tests_empty = EmptyState("tests", "No tests yet", "Create your first test from a ready-made template.",
-                                      (button("New test", self.new_test, "primary", "plus", "Create a new test (Ctrl+N)"),))
+        self.tests_empty = EmptyState("tests", "No tests yet", "Use “Create a test” above to start from a ready-made template.")
         self.dash_tests_stack = QStackedWidget()
         self.dash_tests_stack.addWidget(self.dashboard_tests_table)
         self.dash_tests_stack.addWidget(self.tests_empty)
@@ -691,21 +705,24 @@ class MainWindow(QMainWindow):
 
     # ------------------------------------------------------------ tests & keys
     def _build_tests_page(self) -> QWidget:
-        classes_btn = button("Classes & subjects", self.manage_reference_data, "ghost", "settings",
-                             "View, add, edit, or remove classes and subjects")
-        classes_btn.setAccessibleName("Manage classes and subjects")
-        example_btn = button("JSON example", self.download_test_json_example, "ghost", "download",
-                             "Save a valid test JSON file, then edit and import it")
-        example_btn.setAccessibleName("Download test JSON example")
-        import_btn = button("Import exam file", self.import_config, "", "upload", "Import a test saved as JSON (Ctrl+O)")
+        # Three header actions: shared setup lists, importing, and the one "New test" button.
+        setup_btn = button("Setup", None, "ghost", "settings", "Classes, subjects and test codes shared by all tests")
+        setup_btn.setAccessibleName("Setup: classes, subjects and test codes")
+        setup_menu = QMenu(setup_btn)
+        setup_menu.addAction(icon("settings", theme.TEXT_2, 16), "Classes && subjects...", self.manage_reference_data)
+        setup_menu.addAction(icon("settings", theme.TEXT_2, 16), "Test codes...", self.manage_test_codes)
+        setup_btn.setMenu(setup_menu)
+        import_btn = button("Import", None, "", "upload", "Import a test saved as JSON, or download an example file (Ctrl+O imports)")
         import_btn.setAccessibleName("Import exam file")
-        codes_btn = button("Test codes", self.manage_test_codes, "ghost", "settings",
-                           "Create test codes, map each code to a subject, edit or remove them")
-        codes_btn.setAccessibleName("Manage test codes")
+        import_menu = QMenu(import_btn)
+        import_menu.addAction(icon("upload", theme.TEXT_2, 16), "Import exam file (JSON)...", self.import_config)
+        import_menu.addAction(icon("download", theme.TEXT_2, 16), "Download JSON example...", self.download_test_json_example)
+        import_btn.setMenu(import_menu)
         new_btn = button("New test", self.new_test, "primary", "plus", "Create a new test (Ctrl+N)")
         new_btn.setAccessibleName("New test")
+        self.tests_page_new_button = new_btn
         page, layout = _page("Tests", "Each test has its own answer sheet, answer key, and scan batches.",
-                             (classes_btn, codes_btn, example_btn, import_btn, new_btn))
+                             (setup_btn, import_btn, new_btn))
         split = QHBoxLayout()
         split.setSpacing(14)
 
@@ -874,6 +891,7 @@ class MainWindow(QMainWindow):
         self._tests_rows = cached_rows
         self._apply_tests_filter()
         self.tests_stack.setCurrentIndex(0 if tests else 1)
+        self._sync_new_test_buttons()
         self.select_test(self.test_combo.currentIndex())
         self.refresh_dashboard()
 
