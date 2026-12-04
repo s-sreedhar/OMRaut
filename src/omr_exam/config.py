@@ -89,6 +89,9 @@ def validate_config(config: dict[str, Any]) -> None:
         raise ValueError("Question IDs must be unique")
     if sorted(map(int, question_ids)) != list(range(1, len(question_ids) + 1)):
         raise ValueError("Question IDs must be consecutive and start at 1; they define printed bubble positions")
+    if "test_code" in config["test"]:
+        from omr_exam.test_codes import clean_test_code
+        clean_test_code(config["test"]["test_code"])
     sections = config["test"].get("sections", [])
     subjects = config["test"]["subjects"]
     normalized_subjects = {str(value).strip().casefold() for value in subjects}

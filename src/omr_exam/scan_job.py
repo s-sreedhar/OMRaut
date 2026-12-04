@@ -18,6 +18,7 @@ from omr_exam.database import Repository
 from omr_exam.ingest import count_scan_pages, scan_pages
 from omr_exam.reader import read_image
 from omr_exam.scoring import score_answers
+from omr_exam.test_codes import test_code_flags
 
 
 @dataclass
@@ -114,6 +115,7 @@ def process_scan_batch(repo: Repository, db_path: Path, test_id: int, config: di
     report()
     processed = 0
     cancelled = False
+    test_code_catalog = repo.test_codes()
     for file_idx, (file, _count) in enumerate(managed_pages, 1):
         display_name = Path(file).name.split("-", 1)[-1]
         progress.file_index = file_idx
@@ -127,6 +129,8 @@ def process_scan_batch(repo: Repository, db_path: Path, test_id: int, config: di
                     break
                 progress.current_page = page_idx
                 result = read_image(image_data, config)
+                if not any(flag.get("kind") == "unreadable" for flag in result.flags):
+                    result.flags.extend(test_code_flags(config, result.test_code, test_code_catalog))
                 if result.requires_review:
                     repo.log_batch_event(batch_id, "WARNING", f"Reader flags: {_flag_summary(result.flags)}", display_name)
                 result.thresholds["color_mode"] = color_mode

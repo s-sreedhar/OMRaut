@@ -61,7 +61,8 @@ class NewTestDialog(QDialog):
     """Pick a template, name the test, done. Everything else is optional under 'Customize'."""
 
     def __init__(self, parent=None, classes: list[str] | None = None, subjects: list[str] | None = None,
-                 manage_subjects=None, manage_classes=None, edit_class=None, edit_subject=None):
+                 manage_subjects=None, manage_classes=None, edit_class=None, edit_subject=None,
+                 test_codes=None, manage_test_codes=None):
         super().__init__(parent)
         self.setWindowTitle("Create a new test")
         self.setAccessibleName("Create a new test")
@@ -101,6 +102,12 @@ class NewTestDialog(QDialog):
         else:
             self.subject_list.setToolTip("Check one or more subjects included in this test")
         self._populate_subjects()
+        self.test_code_catalog: list[dict[str, str]] = list(test_codes() if callable(test_codes) else (test_codes or []))
+        self.test_codes_handler = test_codes if callable(test_codes) else None
+        self.manage_test_codes_handler = manage_test_codes
+        self.test_code = combo(240)
+        self.test_code.setAccessibleName("Test code")
+        self.test_code.setToolTip("Optional: the code students bubble in the TEST CODE box. Review flags sheets with a different code.")
         self.date = QDateEdit(QDate.currentDate()); self.date.setCalendarPopup(True); self.date.setDisplayFormat("d MMM yyyy")
         self.date.setAccessibleName("Test date")
         self.date.setToolTip("Select the date of the exam")
@@ -162,6 +169,8 @@ class NewTestDialog(QDialog):
         self.partial.setClearButtonEnabled(True)
         self.partial.setAccessibleName("Partial points")
         self.partial.setToolTip("Comma-separated question:points pairs (e.g. 3:2, 7:1.5)")
+        self.mark_threshold.valueChanged.connect(self._keep_faint_below_filled)
+        self._keep_faint_below_filled()
         self.capacity_hint = _label("", "hint")
         self.options.textChanged.connect(self._update_column_capacity)
         self.columns.valueChanged.connect(self._update_question_capacity)
@@ -173,6 +182,7 @@ class NewTestDialog(QDialog):
         outer = QVBoxLayout(self); outer.setContentsMargins(0, 0, 0, 0); outer.setSpacing(0)
         scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll = scroll
         content = QWidget(); content.setObjectName("page")
         scroll.setWidget(content); outer.addWidget(scroll, 1)
         root = QVBoxLayout(content)
@@ -231,6 +241,17 @@ class NewTestDialog(QDialog):
                                          "Add, rename, or remove subjects"))
         root.addLayout(subject_heading)
         root.addWidget(self.subject_list)
+        code_row = QHBoxLayout()
+        code_row.addWidget(_label("Test code", "hint", wrap=False))
+        code_row.addWidget(_label("Optional · only codes mapped to the selected subjects are listed", "muted"))
+        code_row.addStretch(1)
+        code_row.addWidget(self.test_code)
+        if self.manage_test_codes_handler is not None:
+            code_row.addWidget(button("Manage test codes", self._manage_test_codes, "ghost", "settings",
+                                      "Create test codes and map each one to a subject"))
+        root.addLayout(code_row)
+        self._refresh_test_codes()
+        self.test_code.currentIndexChanged.connect(self._update_summary)
         self.form_error = _label("", "hint")
         self.form_error.hide()
         root.addWidget(self.form_error)
@@ -290,7 +311,12 @@ class NewTestDialog(QDialog):
         root.addStretch(1)
 
         foot = _footer(outer)
-        foot.addStretch(1)
+        # Errors are repeated next to the buttons: the field at fault may be scrolled out of view.
+        self.footer_error = _label("", "hint")
+        self.footer_error.setAccessibleName("Why the test cannot be created yet")
+        self.footer_error.hide()
+        foot.addWidget(self.footer_error, 1)
+        foot.addStretch(0)
         self.cancel_button = button("Cancel", self.reject, tip="Cancel and close without creating a test (Esc)")
         foot.addWidget(self.cancel_button)
         self.create_button = button("Create test and enter answer key", self.attempt_accept, "primary", "arrow-right",
@@ -305,6 +331,36 @@ class NewTestDialog(QDialog):
     def _points() -> QDoubleSpinBox:
         box = QDoubleSpinBox(); box.setRange(-1000, 1000); box.setDecimals(2)
         return box
+
+    def _keep_faint_below_filled(self, *_args):
+        """The faint-mark sensitivity must stay below the filled-mark one; clamp it instead of failing on Create."""
+        limit = round(self.mark_threshold.value() - 0.005, 3)
+        self.faint_threshold.setMaximum(max(self.faint_threshold.minimum(), limit))
+        self.faint_threshold.setToolTip(f"Darkness above which a bubble is flagged as a faint/partial mark "
+                                        f"(default 0.070; must be below the filled-mark sensitivity, max {limit:.3f})")
+
+    def _show_form_error(self, message: str, field: QWidget | None = None):
+        html = f"<span style='color:{theme.BAD}'><b>Cannot create yet:</b> {message}</span>"
+        self.form_error.setText(html); self.form_error.show()
+        self.footer_error.setText(html); self.footer_error.show()
+        if field is not None:
+            target = field.edit if isinstance(field, SuggestField) else field
+            theme.set_property(target, "invalid", "true")
+            if not target.isVisible() and not self.customize_toggle.isChecked():
+                self.customize_toggle.setChecked(True)
+            self.scroll.ensureWidgetVisible(target, 40, 80)
+            target.setFocus()
+
+    def _field_for_error(self, message: str) -> QWidget | None:
+        text = message.casefold()
+        for needle, field in (("threshold", self.faint_threshold), ("bonus", self.bonus), ("dropped", self.dropped),
+                              ("partial", self.partial), ("option", self.options), ("set code", self.set_editors[0][0] if self.set_editors else None),
+                              ("printed sheet", self.sheet_questions), ("question", self.question_count),
+                              ("column", self.columns), ("test code", self.test_code), ("subject", self.subject_list),
+                              ("title", self.title), ("class", self.class_name)):
+            if needle in text and field is not None:
+                return field
+        return None
 
     def _toggle_customize(self, on: bool):
         from omr_exam.icons import icon
@@ -350,6 +406,19 @@ class NewTestDialog(QDialog):
     def selected_subjects(self) -> list[str]:
         return [self.subject_list.item(index).text() for index in range(self.subject_list.count())
                 if self.subject_list.item(index).checkState() == Qt.Checked]
+
+    def _refresh_test_codes(self):
+        if not hasattr(self, "test_code"):
+            return
+        populate_test_code_combo(self.test_code, self.test_code_catalog, self.selected_subjects(), self.test_code.currentData() or "")
+
+    def _manage_test_codes(self):
+        if self.manage_test_codes_handler is None:
+            return
+        self.manage_test_codes_handler()
+        if self.test_codes_handler is not None:
+            self.test_code_catalog = list(self.test_codes_handler())
+        self._refresh_test_codes()
 
     def _subjects_changed(self, _item):
         self._clear_invalid(self.subject_list)
@@ -420,6 +489,8 @@ class NewTestDialog(QDialog):
         target = field.edit if isinstance(field, SuggestField) else field
         theme.set_property(target, "invalid", "false")
         self.form_error.hide()
+        if hasattr(self, "footer_error"):
+            self.footer_error.hide()
 
     def apply_template(self, template: TestTemplate):
         self.template = template
@@ -456,7 +527,9 @@ class NewTestDialog(QDialog):
             f"{(' of ' + str(self.sheet_questions.value()) + ' printed') if self.sheet_questions.value() else ''} · "
             f"{', '.join(options) or 'no options'} · {(', '.join(self.selected_subjects()) or 'no subjects selected')} · "
             f"{('sets ' + ', '.join(sets)) if sets else 'one paper'} · "
-            f"+{self.correct_points.value():g} correct / {self.incorrect_points.value():g} wrong")
+            f"+{self.correct_points.value():g} correct / {self.incorrect_points.value():g} wrong"
+            f"{(' · test code ' + self.test_code.currentData()) if hasattr(self, 'test_code') and self.test_code.currentData() else ''}")
+        self._refresh_test_codes()
 
     def _sets_toggled(self, enabled: bool):
         if enabled and len(self.set_editors) == 1:
@@ -550,7 +623,7 @@ class NewTestDialog(QDialog):
             blank_points=self.blank_points.value(), bonus_questions=self._numbers(self.bonus.text()),
             dropped_questions=self._numbers(self.dropped.text()), partial_credit=partial_credit,
             mark_threshold=self.mark_threshold.value(), faint_threshold=self.faint_threshold.value(),
-            institute=self.institute.text())
+            institute=self.institute.text(), test_code=self.test_code.currentData() or None)
 
     def attempt_accept(self):
         missing = [(field, name) for field, name in ((self.title, "a test title"), (self.class_name, "the class")) if not field.text().strip()]
@@ -560,18 +633,15 @@ class NewTestDialog(QDialog):
             for field, _name in missing:
                 target = field.edit if isinstance(field, SuggestField) else field
                 theme.set_property(target, "invalid", "true")
-            self.form_error.setText(f"<span style='color:{theme.BAD}'>Please enter {', '.join(name for _f, name in missing)}.</span>")
-            self.form_error.show()
-            missing[0][0].setFocus()
+            self._show_form_error(f"please enter {', '.join(name for _f, name in missing)}.", missing[0][0])
             return
         try:
             self.result_config = self.config()
-            self.accept()
         except Exception as exc:
-            self.form_error.setText(f"<span style='color:{theme.BAD}'>{exc}</span>")
-            self.form_error.show()
-            if not self.customize_toggle.isChecked():
-                self.customize_toggle.setChecked(True)
+            self._show_form_error(str(exc), self._field_for_error(str(exc)))
+            return
+        self.footer_error.hide()
+        self.accept()
 
 
 def _AnswerDelegate(options: list[str], parent=None) -> ChoiceDelegate:
@@ -1438,6 +1508,282 @@ class ReferenceDataDialog(AppDialog):
             return
         self.repo.delete_reference_value(kind, value)
         self.refresh()
+
+
+class TestCodesDialog(AppDialog):
+    """Create, edit and remove test codes, each mapped to one subject."""
+
+    __test__ = False  # not a pytest test class
+
+    def __init__(self, repo, parent=None, *, subjects: list[str] | None = None, manage_subjects=None):
+        from omr_exam.test_codes import TEST_CODE_DIGITS
+        super().__init__(parent, "Manage test codes",
+                         f"A test code is the {TEST_CODE_DIGITS}-digit number students bubble in the TEST CODE box. "
+                         "Map each code to its subject, then give a code to a test. Review flags sheets whose code "
+                         "does not match the test.", "settings", "info", width=820)
+        self.repo = repo
+        self.manage_subjects_handler = manage_subjects
+        self._editing: str | None = None
+        self.subjects = list(subjects) if subjects is not None else repo.reference_values("subjects")
+
+        form_card, form = card((14, 12, 14, 12), 6)
+        self.form_title = label("Add a test code", "cardTitle")
+        form.addWidget(self.form_title)
+        grid = QGridLayout(); grid.setHorizontalSpacing(10); grid.setVerticalSpacing(4)
+        grid.addWidget(label("Test code", "hint"), 0, 0)
+        grid.addWidget(label("Subject", "hint"), 0, 1)
+        grid.addWidget(label("Description (optional)", "hint"), 0, 2)
+        from PySide6.QtCore import QRegularExpression
+        from PySide6.QtGui import QRegularExpressionValidator
+        self.code_edit = QLineEdit()
+        self.code_edit.setMaxLength(TEST_CODE_DIGITS)
+        self.code_edit.setPlaceholderText(f"{TEST_CODE_DIGITS} digits, e.g. 1001")
+        self.code_edit.setValidator(QRegularExpressionValidator(QRegularExpression(f"[0-9]{{0,{TEST_CODE_DIGITS}}}"), self.code_edit))
+        self.code_edit.setAccessibleName("Test code")
+        self.code_edit.setToolTip(f"The {TEST_CODE_DIGITS}-digit code students bubble on the sheet")
+        self.subject_combo = combo(180)
+        self.subject_combo.setAccessibleName("Subject for this test code")
+        self.subject_combo.setToolTip("The subject this test code belongs to")
+        self.description_edit = QLineEdit()
+        self.description_edit.setPlaceholderText("e.g. Unit test 1, morning batch")
+        self.description_edit.setClearButtonEnabled(True)
+        self.description_edit.setAccessibleName("Test code description")
+        grid.addWidget(self.code_edit, 1, 0)
+        subject_row = QHBoxLayout(); subject_row.setSpacing(6)
+        subject_row.addWidget(self.subject_combo, 1)
+        if manage_subjects is not None:
+            subject_row.addWidget(button("Subjects", self._manage_subjects, "ghost", "settings", "Add, rename, or remove subjects"))
+        grid.addLayout(subject_row, 1, 1)
+        grid.addWidget(self.description_edit, 1, 2)
+        grid.setColumnStretch(0, 2); grid.setColumnStretch(1, 3); grid.setColumnStretch(2, 4)
+        form.addLayout(grid)
+        actions = QHBoxLayout()
+        self.form_error = label("", "hint"); self.form_error.hide()
+        actions.addWidget(self.form_error, 1)
+        self.cancel_edit_button = button("Cancel edit", self._reset_form, "ghost", tip="Stop editing and clear the form")
+        self.cancel_edit_button.hide()
+        actions.addWidget(self.cancel_edit_button)
+        self.save_button = button("Add test code", self._save, "primary", "plus", "Save this test code and its subject")
+        actions.addWidget(self.save_button)
+        form.addLayout(actions)
+        self.body.addWidget(form_card)
+        self.code_edit.returnPressed.connect(self._save)
+        self.description_edit.returnPressed.connect(self._save)
+        self.code_edit.textEdited.connect(lambda _t: self.form_error.hide())
+
+        list_card, lc = card((14, 12, 14, 12), 8)
+        head = QHBoxLayout()
+        head.addWidget(label("Saved test codes", "cardTitle"))
+        head.addStretch(1)
+        self.count_label = label("", "hint", wrap=False)
+        head.addWidget(self.count_label)
+        self.search = QLineEdit()
+        self.search.setObjectName("search")
+        self.search.setClearButtonEnabled(True)
+        self.search.addAction(icon("search", theme.MUTED, 14), QLineEdit.LeadingPosition)
+        self.search.setPlaceholderText("Filter by code, subject, or description...")
+        self.search.setAccessibleName("Filter test codes")
+        self.search.textChanged.connect(lambda _t: self.refresh())
+        head.addWidget(self.search)
+        lc.addLayout(head)
+        self.table = table(["Test code", "Subject", "Description", "Used by tests"], 2)
+        self.table.setMinimumHeight(150)
+        self.table.setAccessibleName("Saved test codes")
+        self.table.setToolTip("Double-click a row (or press F2) to edit it; press Delete to remove it")
+        self.table.itemSelectionChanged.connect(self._sync_buttons)
+        self.table.itemDoubleClicked.connect(lambda _item: self._edit_selected())
+        edit_shortcut = QShortcut(QKeySequence("F2"), self.table); edit_shortcut.setContext(Qt.WidgetShortcut)
+        edit_shortcut.activated.connect(self._edit_selected)
+        del_shortcut = QShortcut(QKeySequence(Qt.Key_Delete), self.table); del_shortcut.setContext(Qt.WidgetShortcut)
+        del_shortcut.activated.connect(self._remove_selected)
+        lc.addWidget(self.table, 1)
+        row_actions = QHBoxLayout()
+        self.edit_button = button("Edit / Update", self._edit_selected, "ghost", "edit", "Edit the selected test code (F2)")
+        self.remove_button = button("Remove", self._remove_selected, "ghost", "trash", "Remove the selected test code (Delete)")
+        row_actions.addWidget(self.edit_button); row_actions.addWidget(self.remove_button); row_actions.addStretch(1)
+        lc.addLayout(row_actions)
+        self.body.addWidget(list_card, 1)
+        self.add_button("Done", "primary", accept=True)
+        self._populate_subjects()
+        self.refresh()
+        self.code_edit.setFocus()
+
+    def _populate_subjects(self, selected: str = ""):
+        current = selected or self.subject_combo.currentText()
+        self.subject_combo.clear()
+        self.subject_combo.addItem("Choose a subject", "")
+        for subject in self.subjects:
+            self.subject_combo.addItem(subject, subject)
+        index = self.subject_combo.findData(current) if current else 0
+        if index < 0 and current:
+            self.subject_combo.addItem(current, current)
+            index = self.subject_combo.count() - 1
+        self.subject_combo.setCurrentIndex(max(0, index))
+
+    def _manage_subjects(self):
+        updated = self.manage_subjects_handler() if self.manage_subjects_handler else None
+        if updated is not None:
+            self.subjects = list(updated)
+            self._populate_subjects()
+            self.refresh()
+
+    def refresh(self, select_code: str | None = None):
+        entries = self.repo.test_codes()
+        needle = self.search.text().strip().casefold()
+        shown = [entry for entry in entries
+                 if not needle or needle in " ".join((entry["code"], entry["subject"], entry["description"])).casefold()]
+        previous = select_code or self._selected_code()
+        self.table.setRowCount(len(shown))
+        for row, entry in enumerate(shown):
+            used = self.repo.tests_using_test_code(entry["code"])
+            for column, value in enumerate((entry["code"], entry["subject"], entry["description"], ", ".join(used) or "—")):
+                item = QTableWidgetItem(value)
+                if column == 3 and used:
+                    item.setToolTip("\n".join(used))
+                self.table.setItem(row, column, item)
+            if entry["code"] == previous:
+                self.table.selectRow(row)
+        self.count_label.setText(f"{len(shown)} of {len(entries)}" if needle else str(len(entries)))
+        self._sync_buttons()
+
+    def _selected_code(self) -> str:
+        rows = self.table.selectionModel().selectedRows() if self.table.selectionModel() else []
+        if not rows:
+            return ""
+        item = self.table.item(rows[0].row(), 0)
+        return item.text() if item else ""
+
+    def _sync_buttons(self):
+        selected = bool(self._selected_code())
+        self.edit_button.setEnabled(selected)
+        self.remove_button.setEnabled(selected)
+
+    def _show_error(self, text: str):
+        self.form_error.setText(f"<span style='color:{theme.BAD}'>{text}</span>")
+        self.form_error.show()
+
+    def _reset_form(self):
+        self._editing = None
+        self.code_edit.clear(); self.description_edit.clear()
+        self.subject_combo.setCurrentIndex(0)
+        self.form_title.setText("Add a test code")
+        self.save_button.setText("Add test code")
+        self.cancel_edit_button.hide()
+        self.form_error.hide()
+        self.code_edit.setFocus()
+
+    def _edit_selected(self):
+        code = self._selected_code()
+        entry = next((item for item in self.repo.test_codes() if item["code"] == code), None)
+        if entry is None:
+            return
+        self._editing = code
+        self.code_edit.setText(entry["code"])
+        self._populate_subjects(entry["subject"])
+        self.description_edit.setText(entry["description"])
+        self.form_title.setText(f"Edit test code {code}")
+        self.save_button.setText("Save changes")
+        self.cancel_edit_button.show()
+        self.form_error.hide()
+        self.code_edit.setFocus()
+
+    def _save(self):
+        subject = self.subject_combo.currentData() or ""
+        try:
+            self.repo.save_test_code(self.code_edit.text(), subject, self.description_edit.text(), original_code=self._editing)
+        except ValueError as exc:
+            self._show_error(str(exc))
+            return
+        code = self.code_edit.text().strip()
+        self._reset_form()
+        self.refresh(select_code=code)
+
+    def _remove_selected(self):
+        code = self._selected_code()
+        if not code:
+            return
+        used = self.repo.tests_using_test_code(code)
+        note = (f"It is used by: {', '.join(used)}. Those tests keep the code, but its subject will no longer be shown."
+                if used else "It is not used by any test.")
+        if not confirm(self, f"Remove test code {code}?", note, "Remove", danger=True):
+            return
+        self.repo.delete_test_code(code)
+        if self._editing == code:
+            self._reset_form()
+        self.refresh()
+
+
+class TestCodePickerDialog(AppDialog):
+    """Choose (or clear) the test code given to one test."""
+
+    __test__ = False  # not a pytest test class
+
+    def __init__(self, repo, config: dict[str, Any], parent=None, *, manage_codes=None):
+        super().__init__(parent, "Test code for this test",
+                         "Sheets whose bubbled TEST CODE differs from this code are flagged in Review.", "settings", "info", width=520)
+        self.repo = repo
+        self.config = config
+        self.manage_codes_handler = manage_codes
+        self.picker = combo(260)
+        self.picker.setAccessibleName("Test code")
+        row = QHBoxLayout()
+        row.addWidget(self.picker, 1)
+        if manage_codes is not None:
+            row.addWidget(button("Manage test codes", self._manage, "ghost", "settings", "Add, edit, or remove test codes"))
+        self.body.addLayout(row)
+        self.note = label("", "hint")
+        self.body.addWidget(self.note)
+        self.picker.currentIndexChanged.connect(self._update_note)
+        self._populate(str(config.get("test", {}).get("test_code") or ""))
+        self.add_button("Cancel", accept=False)
+        self.add_button("Save", "primary", handler=self._accept, default=True)
+
+    def _populate(self, selected: str):
+        populate_test_code_combo(self.picker, self.repo.test_codes(), self.config["test"].get("subjects", []), selected)
+        self._update_note()
+
+    def _manage(self):
+        current = self.picker.currentData() or ""
+        self.manage_codes_handler()
+        self._populate(current)
+
+    def _update_note(self, *_args):
+        data = self.picker.currentData() or ""
+        entry = next((item for item in self.repo.test_codes() if item["code"] == data), None)
+        subjects = {str(s).casefold() for s in self.config["test"].get("subjects", [])}
+        if not data:
+            self.note.setText("No test code: sheets are only flagged when their code belongs to a different subject.")
+        elif entry and entry["subject"].casefold() not in subjects:
+            self.note.setText(f"<span style='color:{theme.BAD}'>Code {data} is mapped to {entry['subject']}, "
+                              f"which is not a subject of this test.</span>")
+        else:
+            self.note.setText(f"Code {data} · {entry['subject'] if entry else 'not in the catalog'}")
+
+    def _accept(self):
+        data = self.picker.currentData() or ""
+        entry = next((item for item in self.repo.test_codes() if item["code"] == data), None)
+        subjects = {str(s).casefold() for s in self.config["test"].get("subjects", [])}
+        if entry and entry["subject"].casefold() not in subjects:
+            self._update_note()
+            return
+        self.selected_code = data
+        self.accept()
+
+
+def populate_test_code_combo(widget: QComboBox, catalog: list[dict[str, str]], subjects: list[str], selected: str = "") -> None:
+    """Fill a combo with 'No test code' plus catalog codes whose subject is part of the test."""
+    allowed = {str(value).strip().casefold() for value in subjects}
+    widget.blockSignals(True)
+    widget.clear()
+    widget.addItem("No test code", "")
+    for entry in catalog:
+        if not allowed or entry["subject"].casefold() in allowed or entry["code"] == selected:
+            text = f"{entry['code']} · {entry['subject']}" + (f" · {entry['description']}" if entry["description"] else "")
+            widget.addItem(text, entry["code"])
+    if selected and widget.findData(selected) < 0:
+        widget.addItem(f"{selected} · not in the catalog", selected)
+    widget.setCurrentIndex(max(0, widget.findData(selected)) if selected else 0)
+    widget.blockSignals(False)
 
 
 class StudentDialog(AppDialog):

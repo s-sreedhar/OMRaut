@@ -25,6 +25,7 @@ from omr_exam import theme
 from omr_exam.icons import icon
 from omr_exam.layout import SheetLayout, create_layout
 from omr_exam.ocr import name_box_mm
+from omr_exam.test_codes import TEST_CODE_DIGITS, describe_code, expected_test_code, test_code_flags
 from omr_exam.widgets import (QUEUE_BADGE, QUEUE_SUB, QUEUE_TITLE, QUEUE_TONE, Banner, EmptyState, Pill,
                               QueueDelegate, Segmented, SheetViewer, alert, button, card, combo, divider, grid_table,
                               kbd, label, table)
@@ -36,9 +37,11 @@ KIND_TEXT = {
     "multiple": "More than one mark", "faint": "Faint mark", "review": "Borderline mark", "blank": "Blank",
     "invalid_id": "Roll number unclear", "invalid_subject": "Set code unclear", "duplicate_id": "Duplicate roll number", "unknown_id": "Not in roster",
     "invalid_set": "Set unclear", "unreadable": "Sheet unreadable", "preview_error": "Preview missing",
+    "test_code_mismatch": "Wrong test code", "invalid_test_code": "Test code unclear", "unknown_test_code": "Unknown test code",
 }
 ANSWER_ISSUES = {"multiple", "faint", "review"}
 IDENTITY_KINDS = {"invalid_id", "invalid_subject", "duplicate_id", "unknown_id"}
+TEST_CODE_KINDS = {"test_code_mismatch", "invalid_test_code", "unknown_test_code"}
 
 
 class _ChoiceDelegate(QStyledItemDelegate):
@@ -281,6 +284,7 @@ class ReviewPage(QWidget):
         self._loading = False
         self._dirty: set[int] = set()                 # rows with unsaved edits
         self._checked: dict[int, set[str]] = {}       # result id -> issue questions the operator has looked at
+        self._test_code_edits: dict[int, str] = {}    # result id -> corrected test code (edit buffer)
         self._row = -1
         self._cards: dict[str, IssueCard] = {}
         self._chips: dict[str, QPushButton] = {}
@@ -682,6 +686,7 @@ class ReviewPage(QWidget):
         self._loading = False
         self._dirty.clear()
         self._checked.clear()
+        self._test_code_edits.clear()
         self._pixmaps.clear()
         self._row = -1
         self._clear_inspector()
@@ -696,6 +701,7 @@ class ReviewPage(QWidget):
         self.flush_drafts()
         self._layout = create_layout(self.config)
         self._dirty.clear()
+        self._test_code_edits.clear()
         self._pixmaps.clear()
         self._row = -1
         questions = self._questions()
@@ -773,6 +779,7 @@ class ReviewPage(QWidget):
                         for column, qid in enumerate(self._questions(), FIRST_ANSWER_COLUMN)},
             "reviewed": self.table.item(row, COL_REVIEWED).checkState() == Qt.Checked,
             "checked": sorted(self._checked.get(int(record["id"]), set())),
+            "test_code": self._test_code_for(row),
         }
 
     def flush_drafts(self) -> None:
@@ -810,6 +817,8 @@ class ReviewPage(QWidget):
             if draft.get("reviewed"):
                 self.table.item(row, COL_REVIEWED).setCheckState(Qt.Checked)
             self._checked[int(record["id"])] = {str(q) for q in draft.get("checked", [])}
+            if "test_code" in draft and str(draft["test_code"] or "") != str(record.get("test_code") or ""):
+                self._test_code_edits[int(record["id"])] = str(draft["test_code"] or "")
             self._dirty.add(row)
             self._paint_row(row, reset_text=False)
             restored += 1
@@ -869,7 +878,7 @@ class ReviewPage(QWidget):
         if marks:
             parts.append(f"{marks} unclear mark{'s' if marks != 1 else ''}")
         parts.extend(dict.fromkeys(flag_text(kind) for kind in kinds if kind not in ANSWER_ISSUES))
-        identity = bool(set(kinds) & (IDENTITY_KINDS | {"invalid_set"}))
+        identity = bool(set(kinds) & (IDENTITY_KINDS | TEST_CODE_KINDS | {"invalid_set"}))
         return " · ".join(parts) or "Needs a check", "bad" if identity else "warn", max(1, len(kinds))
 
     def _paint_queue_item(self, row: int) -> None:
@@ -994,7 +1003,8 @@ class ReviewPage(QWidget):
             flag_parts.extend(["ready", "reviewed"])
         if row in self._dirty:
             flag_parts.extend(["draft", "edited", "unsaved"])
-        return " ".join([roll, set_code, name, cls, filename, summary, *flag_parts]).casefold()
+        test_code = self._test_code_for(row)
+        return " ".join([roll, set_code, name, cls, filename, summary, test_code, *flag_parts]).casefold()
 
     def apply_filter(self, *_args) -> None:
         only = self.filter.current() == "flagged"
@@ -1342,6 +1352,7 @@ class ReviewPage(QWidget):
         self.roster_button.setAccessibleName("Add this roll number to the roster")
         add(self.roster_button)
         self._update_identity_note()
+        self._build_test_code_section(row, image, flags)
 
         # uncertain marks
         answer_flags = [flag for flag in flags if flag.get("group") == "answer" and flag.get("kind") in ANSWER_ISSUES]
@@ -1391,7 +1402,8 @@ class ReviewPage(QWidget):
             issue.navigate.connect(self._issue_navigate)
             self._cards[qid] = issue
             add(issue)
-        if pending and not answer_flags and "unreadable" not in kinds and not roll_issue and "invalid_set" not in kinds:
+        if (pending and not answer_flags and "unreadable" not in kinds and not roll_issue and "invalid_set" not in kinds
+                and not kinds & TEST_CODE_KINDS):
             add(Banner("This sheet was flagged for a manual check. Compare it with the scan, then confirm.", "info"))
 
         # all answers
@@ -1433,6 +1445,79 @@ class ReviewPage(QWidget):
         self._update_answer_filter_counts()
         self.inspector.addStretch(1)
         self._update_footer()
+
+    # -- test code
+    def _test_code_for(self, row: int) -> str:
+        if row < 0 or row >= len(self.records):
+            return ""
+        record = self.records[row]
+        return self._test_code_edits.get(int(record["id"]), str(record.get("test_code") or "")).strip()
+
+    def _build_test_code_section(self, row: int, image: QPixmap | None, flags: list[dict[str, Any]]) -> None:
+        """Show the bubbled test code with its mapped subject next to the code given for this test."""
+        if not any(b.group == "test_code" for b in self._layout.bubbles):
+            self.test_code_edit = None
+            return
+        add = self.inspector.addWidget
+        add(label("TEST CODE", "eyebrow"))
+        issues = [flag for flag in flags if flag.get("kind") in TEST_CODE_KINDS or flag.get("group") == "test_code"]
+        if image is not None and issues:
+            crop = self._crop(image, self._group_rect(image, "test_code", None, (3, 3, 3, 3)), 292, 150)
+            if crop is not None:
+                picture = QLabel()
+                picture.setPixmap(crop)
+                picture.setObjectName("inset")
+                picture.setAlignment(Qt.AlignCenter)
+                picture.setAccessibleName("Test code scan crop")
+                picture.setToolTip("Close-up of the TEST CODE bubbles on the scanned sheet")
+                picture.setFixedHeight(round(crop.height() / 2) + 10)
+                add(picture)
+        self.test_code_edit = QLineEdit(self._test_code_for(row))
+        self.test_code_edit.setMaxLength(TEST_CODE_DIGITS)
+        self.test_code_edit.setValidator(QIntValidator(0, 10 ** TEST_CODE_DIGITS - 1, self.test_code_edit))
+        self.test_code_edit.setPlaceholderText(f"{TEST_CODE_DIGITS}-digit test code")
+        self.test_code_edit.setAccessibleName("Test code on the sheet")
+        self.test_code_edit.setToolTip("The test code bubbled on this sheet. Correct it if it was misread.")
+        self.test_code_edit.textEdited.connect(self._test_code_edited)
+        add(self.test_code_edit)
+        self.test_code_note = label("", "hint")
+        self.test_code_note.setAccessibleName("Test code status")
+        add(self.test_code_note)
+        self._update_test_code_note()
+
+    def _update_test_code_note(self) -> None:
+        if self._row < 0 or getattr(self, "test_code_edit", None) is None:
+            return
+        catalog = self.window_.repo.test_codes()
+        scanned = self._test_code_for(self._row)
+        expected = expected_test_code(self.config)
+        problems = test_code_flags(self.config, scanned, catalog)
+        expected_text = f"This test's code: <b>{describe_code(expected, catalog)}</b>" if expected else "No test code given for this test"
+        sheet_text = f"Sheet: <b>{describe_code(scanned, catalog)}</b>" if scanned else "Sheet: <b>blank / unclear</b>"
+        if problems:
+            colour = theme.BAD
+            verdict = problems[0]["message"]
+        elif scanned and expected:
+            colour, verdict = theme.GOOD, "✓ Matches this test"
+        elif scanned and scanned in {entry["code"] for entry in catalog}:
+            colour, verdict = theme.GOOD, "✓ Subject belongs to this test"
+        else:
+            colour, verdict = theme.MUTED, ""
+        theme.set_property(self.test_code_edit, "invalid", "true" if problems else "false")
+        self.test_code_note.setText(f"{sheet_text} · {expected_text}"
+                                    + (f"<br><span style='color:{colour}'>{verdict}</span>" if verdict else ""))
+
+    def _test_code_edited(self, text: str) -> None:
+        if self._row < 0:
+            return
+        record = self.records[self._row]
+        value = text.strip()
+        if value == str(record.get("test_code") or ""):
+            self._test_code_edits.pop(int(record["id"]), None)
+        else:
+            self._test_code_edits[int(record["id"])] = value
+        self._mark_dirty(self._row)
+        self._update_test_code_note()
 
     # -- small helpers
     def _option(self, text: str) -> str | None:
@@ -1790,7 +1875,11 @@ class ReviewPage(QWidget):
             if text and answers[qid] is None:
                 raise ValueError(f"Sheet {name}: invalid option {text!r} for Q{qid}")
         scanned_name = self.table.item(row, COL_NAME).text().strip() if self.table.item(row, COL_NAME) else ""
-        return {"id": record["id"], "answers": answers, "roll_number": roll, "set_code": code, "scanned_name": scanned_name}
+        test_code = self._test_code_for(row)
+        if test_code and (len(test_code) != TEST_CODE_DIGITS or not test_code.isdigit()):
+            raise ValueError(f"Sheet {name}: the test code must be exactly {TEST_CODE_DIGITS} digits, or left blank")
+        return {"id": record["id"], "answers": answers, "roll_number": roll, "set_code": code, "scanned_name": scanned_name,
+                "test_code": test_code}
 
     def _after_save(self, saved_rows: list[int]) -> None:
         """Pull fresh records (keeping queue order) and repaint without losing other unsaved edits."""
@@ -1801,6 +1890,8 @@ class ReviewPage(QWidget):
             self.records[index] = fresh.get(int(record["id"]), record)
         for row in saved_rows:
             self._dirty.discard(row)
+            if row < len(self.records):
+                self._test_code_edits.pop(int(self.records[row]["id"]), None)
         try:
             window.repo.clear_review_drafts([int(self.records[row]["id"]) for row in saved_rows])
         except Exception:

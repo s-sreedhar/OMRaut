@@ -35,6 +35,7 @@ CREATE INDEX IF NOT EXISTS batch_log_batch_id ON batch_log(batch_id,id);
 CREATE TABLE IF NOT EXISTS results (
  id INTEGER PRIMARY KEY, batch_id INTEGER NOT NULL REFERENCES batches(id) ON DELETE CASCADE,
  roll_number TEXT NOT NULL DEFAULT '', scanned_name TEXT NOT NULL DEFAULT '', set_code TEXT NOT NULL, answers_json TEXT NOT NULL,
+ test_code TEXT NOT NULL DEFAULT '',
  score REAL NOT NULL DEFAULT 0, review_required INTEGER NOT NULL DEFAULT 0, image_path TEXT NOT NULL DEFAULT '',
  preview_path TEXT NOT NULL DEFAULT '', thresholds_json TEXT NOT NULL DEFAULT '{}', marks_json TEXT NOT NULL DEFAULT '{}',
  flags_json TEXT NOT NULL DEFAULT '[]', processed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -58,7 +59,7 @@ CREATE TABLE IF NOT EXISTS review_drafts (
  payload_json TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 """
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 
 def match_student_by_roll(students_by_roll: dict[str, dict[str, Any]], roll_number: str) -> dict[str, Any] | None:
@@ -165,6 +166,8 @@ def initialize_database(path: str | Path) -> None:
             connection.execute("UPDATE results SET uploaded_at=COALESCE(NULLIF(processed_at,''),CURRENT_TIMESTAMP) WHERE uploaded_at=''")
         if "scanned_name" not in columns:
             connection.execute("ALTER TABLE results ADD COLUMN scanned_name TEXT NOT NULL DEFAULT ''")
+        if "test_code" not in columns:
+            connection.execute("ALTER TABLE results ADD COLUMN test_code TEXT NOT NULL DEFAULT ''")
         if "email" not in {row[1] for row in connection.execute("PRAGMA table_info(students)")}:
             connection.execute("ALTER TABLE students ADD COLUMN email TEXT NOT NULL DEFAULT ''")
         connection.execute("CREATE UNIQUE INDEX IF NOT EXISTS results_batch_image ON results(batch_id,image_path)")
@@ -299,6 +302,11 @@ class Repository:
                     continue
             if kind == "classes":
                 db.execute("UPDATE students SET class_name=? WHERE class_name=? COLLATE NOCASE", (new, old))
+        if kind == "subjects":
+            codes = self.test_codes()
+            if any(entry["subject"].casefold() == old.casefold() for entry in codes):
+                self._write_test_codes([{**entry, "subject": new} if entry["subject"].casefold() == old.casefold() else entry
+                                        for entry in codes])
         return self.reference_values(kind)
 
     def delete_reference_value(self, kind: str, value: str) -> list[str]:
@@ -310,6 +318,104 @@ class Repository:
         with _database_connection(self.path) as db:
             db.execute("UPDATE app_settings SET value=? WHERE key=?", (json.dumps(remaining, ensure_ascii=False), self._reference_setting(kind)))
         return remaining
+
+    # ------------------------------------------------------------ test codes (code -> subject)
+    def test_codes(self) -> list[dict[str, str]]:
+        """The test-code catalog: [{code, subject, description}], sorted by code."""
+        from omr_exam.test_codes import normalize_catalog
+        try:
+            return normalize_catalog(json.loads(self.get_setting("test_codes", "[]")))
+        except json.JSONDecodeError:
+            return []
+
+    def _write_test_codes(self, entries: list[dict[str, str]]) -> None:
+        from omr_exam.test_codes import normalize_catalog
+        self.set_setting("test_codes", json.dumps(normalize_catalog(entries), ensure_ascii=False))
+
+    def save_test_code(self, code: str, subject: str, description: str = "", *, original_code: str | None = None) -> list[dict[str, str]]:
+        """Add a code, or update one (``original_code``); changing a code also updates tests that use it."""
+        from omr_exam.test_codes import clean_test_code
+        code = clean_test_code(code)
+        subject = str(subject or "").strip()
+        if not subject:
+            raise ValueError("Choose the subject this test code belongs to")
+        original = str(original_code or "").strip()
+        entries = self.test_codes()
+        if any(entry["code"] == code for entry in entries) and code != original:
+            raise ValueError(f"Test code {code} already exists")
+        if original and not any(entry["code"] == original for entry in entries):
+            raise ValueError(f"Test code {original} was not found")
+        entries = [entry for entry in entries if entry["code"] != (original or code)]
+        entries.append({"code": code, "subject": subject, "description": str(description or "").strip()})
+        self._write_test_codes(entries)
+        self.remember_reference_values("subjects", [subject])
+        if original and original != code:
+            with _database_connection(self.path) as db:
+                for test_id, raw in db.execute("SELECT id,config_json FROM tests").fetchall():
+                    try:
+                        config = json.loads(raw)
+                    except json.JSONDecodeError:
+                        continue
+                    if str(config.get("test", {}).get("test_code", "")) == original:
+                        config["test"]["test_code"] = code
+                        db.execute("UPDATE tests SET config_json=? WHERE id=?", (json.dumps(config, ensure_ascii=False), test_id))
+        return self.test_codes()
+
+    def delete_test_code(self, code: str) -> list[dict[str, str]]:
+        """Remove a code from the catalog. Tests already using it keep it."""
+        self._write_test_codes([entry for entry in self.test_codes() if entry["code"] != str(code).strip()])
+        return self.test_codes()
+
+    def tests_using_test_code(self, code: str) -> list[str]:
+        with _database_connection(self.path) as db:
+            rows = db.execute("SELECT title,config_json FROM tests ORDER BY id").fetchall()
+        titles = []
+        for title, raw in rows:
+            try:
+                if str(json.loads(raw).get("test", {}).get("test_code", "")) == str(code).strip():
+                    titles.append(str(title))
+            except (TypeError, AttributeError, json.JSONDecodeError):
+                continue
+        return titles
+
+    def set_test_code(self, test_id: int, code: str | None) -> dict[str, Any]:
+        """Give a test a code (or clear it with an empty value), then re-check its saved sheets."""
+        from omr_exam.config import validate_config
+        config = self.config_for_test(test_id)
+        old_json = json.dumps(config, ensure_ascii=False)
+        code = str(code or "").strip()
+        if code:
+            config["test"]["test_code"] = code
+        else:
+            config["test"].pop("test_code", None)
+        validate_config(config)
+        with _database_connection(self.path) as db:
+            db.execute("INSERT INTO config_audit(test_id,old_config_json,new_config_json) VALUES (?,?,?)",
+                       (test_id, old_json, json.dumps(config, ensure_ascii=False)))
+            db.execute("UPDATE tests SET config_json=? WHERE id=?", (json.dumps(config, ensure_ascii=False), test_id))
+        self.reconcile_test_code_flags(test_id, config)
+        return config
+
+    def reconcile_test_code_flags(self, test_id: int, config: dict[str, Any] | None = None) -> int:
+        """Re-check every saved sheet of a test against its (possibly changed) test code. Returns sheets changed."""
+        from omr_exam.test_codes import TEST_CODE_FLAG_KINDS, replace_test_code_flags, test_code_flags
+        config = config or self.config_for_test(test_id)
+        catalog = self.test_codes()
+        updates = []
+        for record in self.results_for_test(test_id):
+            old_issues = [flag for flag in record["flags"] if flag.get("kind") in TEST_CODE_FLAG_KINDS]
+            new_issues = test_code_flags(config, record.get("test_code"), catalog)
+            if [f.get("message") for f in old_issues] == [f.get("message") for f in new_issues]:
+                continue
+            flags = replace_test_code_flags(record["flags"], new_issues)
+            review_required = bool(record["review_required"]) or bool(new_issues)
+            if not any(flag.get("kind") != "blank" for flag in flags):
+                review_required = False
+            updates.append((json.dumps(flags, ensure_ascii=False), int(review_required), int(record["id"])))
+        if updates:
+            with _database_connection(self.path) as db:
+                db.executemany("UPDATE results SET flags_json=?,review_required=? WHERE id=?", updates)
+        return len(updates)
 
     def save_test(self, config: dict[str, Any]) -> int:
         from omr_exam.config import normalize_config
@@ -529,9 +635,9 @@ class Repository:
     def store_read(self, batch_id: int, result: Any, score_result: dict[str, Any]) -> int:
         scanned_name = str(getattr(result, "student_name", "") or "").strip()
         with _database_connection(self.path) as db:
-            db.execute("""INSERT INTO results(batch_id,roll_number,scanned_name,set_code,answers_json,score,review_required,image_path,preview_path,thresholds_json,marks_json,flags_json)
-                VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(batch_id,image_path) DO UPDATE SET
-                roll_number=excluded.roll_number,scanned_name=excluded.scanned_name,set_code=excluded.set_code,answers_json=excluded.answers_json,
+            db.execute("""INSERT INTO results(batch_id,roll_number,scanned_name,set_code,answers_json,score,review_required,image_path,preview_path,thresholds_json,marks_json,flags_json,test_code)
+                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(batch_id,image_path) DO UPDATE SET
+                roll_number=excluded.roll_number,scanned_name=excluded.scanned_name,set_code=excluded.set_code,answers_json=excluded.answers_json,test_code=excluded.test_code,
                 score=excluded.score,review_required=excluded.review_required,preview_path=excluded.preview_path,
                 thresholds_json=excluded.thresholds_json,marks_json=excluded.marks_json,
                 flags_json=excluded.flags_json,processed_at=CURRENT_TIMESTAMP""",
@@ -539,7 +645,7 @@ class Repository:
                  float(score_result.get("total", 0)), int(bool(result.requires_review)), result.image_path,
                  result.preview_path, json.dumps(result.thresholds, ensure_ascii=False),
                  json.dumps(result.marks, ensure_ascii=False),
-                 json.dumps(result.flags, ensure_ascii=False)))
+                 json.dumps(result.flags, ensure_ascii=False), str(getattr(result, "test_code", "") or "")))
             row = db.execute("SELECT id FROM results WHERE batch_id=? AND image_path=?", (batch_id, result.image_path)).fetchone()
             return int(row[0])
 
@@ -711,7 +817,7 @@ class Repository:
                 answers = item["answers"]
                 roll_number = str(item["roll_number"])
                 set_code = str(item["set_code"])
-                row = db.execute("SELECT answers_json,set_code,roll_number,scanned_name FROM results WHERE id=?", (result_id,)).fetchone()
+                row = db.execute("SELECT answers_json,set_code,roll_number,scanned_name,test_code,flags_json FROM results WHERE id=?", (result_id,)).fetchone()
                 if row is None:
                     raise KeyError(f"Result {result_id} not found")
                 previous = json.loads(row[0])
@@ -731,8 +837,18 @@ class Repository:
                 if "scanned_name" in item and str(row[3] or "") != scanned_name:
                     db.execute("INSERT INTO correction_audit(result_id,question_id,old_answer,new_answer) VALUES (?,?,?,?)",
                                (result_id, "__student_name__", str(row[3] or ""), scanned_name))
-                db.execute("UPDATE results SET roll_number=?,scanned_name=?,set_code=?,answers_json=?,score=?,review_required=0 WHERE id=?",
-                           (roll_number, scanned_name, set_code, json.dumps(answers, ensure_ascii=False), scored["total"], result_id))
+                test_code = str(item["test_code"]).strip() if "test_code" in item else str(row[4] or "")
+                flags_json = row[5]
+                if "test_code" in item and str(row[4] or "") != test_code:
+                    from omr_exam.test_codes import replace_test_code_flags, test_code_flags
+                    db.execute("INSERT INTO correction_audit(result_id,question_id,old_answer,new_answer) VALUES (?,?,?,?)",
+                               (result_id, "__test_code__", str(row[4] or ""), test_code))
+                    flags_json = json.dumps(replace_test_code_flags(json.loads(row[5] or "[]"),
+                                                                    test_code_flags(config, test_code, self.test_codes())),
+                                            ensure_ascii=False)
+                db.execute("UPDATE results SET roll_number=?,scanned_name=?,set_code=?,answers_json=?,score=?,test_code=?,flags_json=?,review_required=0 WHERE id=?",
+                           (roll_number, scanned_name, set_code, json.dumps(answers, ensure_ascii=False), scored["total"],
+                            test_code, flags_json, result_id))
                 scored_by_id[result_id] = scored
         return scored_by_id
 

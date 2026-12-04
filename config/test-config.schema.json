@@ -83,6 +83,11 @@
               }
             }
           }
+        },
+        "test_code": {
+          "type": "string",
+          "pattern": "^[0-9]{4}$",
+          "description": "Optional 4-digit test code bubbled on the sheet; mapped to a subject in the app's test-code catalog."
         }
       }
     },

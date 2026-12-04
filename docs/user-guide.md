@@ -10,6 +10,12 @@ The sidebar follows the work in order: **Home**, then **Prepare** (Tests, Studen
 2. The answer-key editor opens. Type the whole key into **Type the whole key** (`ABCDABCD...` or `1-A 2-B ...`) and choose **Fill this set** (use the Set A / Set B switch to pick the set), or click a cell and type the letter: it is saved at once and the cursor moves down by itself. There are no drop-down lists to open. Other options: paste from a spreadsheet, import Excel or JSON, or read a filled-in master sheet. **Download a sample file to fill in** saves an example key (JSON, Excel or one-line text) for this test that you can edit and import back.
 3. Every question needs an answer in every set before sheets can be printed or scanned. If you are not ready, choose **Save as draft** and finish later; Home keeps reminding you.
 
+### Test codes (optional)
+
+Every sheet has a 4-digit **TEST CODE** box that students bubble in. In **Tests > Test codes** you can create codes, map each one to a subject (for example `1001` → Physics), edit or rename them, and remove them. Give a test its code in **New test** (the **Test code** list shows only codes mapped to the subjects you picked) or later with **Set test code** on the test's panel.
+
+When sheets are read, the bubbled code is looked up and compared with the test's code. In **Review**, a **TEST CODE** panel shows the sheet's code with its mapped subject next to the code given for the test. Sheets with a different code, a blank/unclear code, or (for a test without a code) a code mapped to another subject are flagged so you can correct the code or confirm the sheet.
+
 ## 2. Print answer sheets
 
 Put your institute's name and logo on the sheets in **Settings > Institute** (both optional; the logo is a PNG or JPG, printed in black and white at the top right). A test can carry its own institute name from **New test > Customize**; the exam name is the test title. These sit in the header and never affect reading.

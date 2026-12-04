@@ -24,7 +24,7 @@ from omr_exam.config import load_config
 from omr_exam.filedialogs import choose_folder, open_file, open_files, save_file
 from omr_exam.database import Repository
 from omr_exam.dialogs import (AnswerKeyDialog, BatchLogDialog, BatchPickerDialog, ExportDialog, NewTestDialog,
-                              ReferenceDataDialog, StudentDialog)
+                              ReferenceDataDialog, StudentDialog, TestCodePickerDialog, TestCodesDialog)
 from omr_exam.icons import icon, icon_size, pixmap
 from omr_exam.ingest import SUPPORTED_SCAN_SUFFIXES, count_scan_pages, scan_files_in_folder
 from omr_exam.reports import (EXPORTS, PDF_EXPORT_KINDS, _all_test_subjects, _student_subject_scores, _subject_for_question,
@@ -699,10 +699,13 @@ class MainWindow(QMainWindow):
         example_btn.setAccessibleName("Download test JSON example")
         import_btn = button("Import exam file", self.import_config, "", "upload", "Import a test saved as JSON (Ctrl+O)")
         import_btn.setAccessibleName("Import exam file")
+        codes_btn = button("Test codes", self.manage_test_codes, "ghost", "settings",
+                           "Create test codes, map each code to a subject, edit or remove them")
+        codes_btn.setAccessibleName("Manage test codes")
         new_btn = button("New test", self.new_test, "primary", "plus", "Create a new test (Ctrl+N)")
         new_btn.setAccessibleName("New test")
         page, layout = _page("Tests", "Each test has its own answer sheet, answer key, and scan batches.",
-                             (classes_btn, example_btn, import_btn, new_btn))
+                             (classes_btn, codes_btn, example_btn, import_btn, new_btn))
         split = QHBoxLayout()
         split.setSpacing(14)
 
@@ -796,7 +799,10 @@ class MainWindow(QMainWindow):
         self.delete_test_button = button("Delete this test", self.delete_test, "danger", "trash",
                                          "Permanently remove this test and its scan results")
         self.delete_test_button.setAccessibleName("Delete this test")
-        for action in (self.key_button, self.sheet_button, self.scan_button, self.export_config_button, self.export_keys_button):
+        self.test_code_button = button("Set test code", self.assign_test_code, "ghost", "settings",
+                                       "Choose the test code students bubble for this test; Review flags sheets with another code")
+        self.test_code_button.setAccessibleName("Set test code")
+        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.export_config_button, self.export_keys_button):
             dl.addWidget(action)
         dl.addStretch(1)
         dl.addWidget(divider())
@@ -817,7 +823,8 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.tests_table, self.key_button)
         QWidget.setTabOrder(self.key_button, self.sheet_button)
         QWidget.setTabOrder(self.sheet_button, self.scan_button)
-        QWidget.setTabOrder(self.scan_button, self.export_config_button)
+        QWidget.setTabOrder(self.scan_button, self.test_code_button)
+        QWidget.setTabOrder(self.test_code_button, self.export_config_button)
         QWidget.setTabOrder(self.export_config_button, self.export_keys_button)
         QWidget.setTabOrder(self.export_keys_button, self.delete_test_button)
         return page
@@ -922,13 +929,17 @@ class MainWindow(QMainWindow):
         if self.batch_id is None:
             self.review_page.clear_batch()
         has_test = self.config is not None
-        for action in (self.key_button, self.sheet_button, self.scan_button, self.export_config_button, self.export_keys_button, self.delete_test_button):
+        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.export_config_button, self.export_keys_button, self.delete_test_button):
             action.setEnabled(has_test)
         if self.config:
             c = self.config
             scoring = c["scoring"]
             self.test_title_label.setText(c["test"]["title"])
-            self.test_info.setText(f"Class {c['test']['class']} · {', '.join(c['test']['subjects'])}")
+            code = str(c["test"].get("test_code") or "")
+            code_entry = next((e for e in self.repo.test_codes() if e["code"] == code), None) if code else None
+            self.test_info.setText(f"Class {c['test']['class']} · {', '.join(c['test']['subjects'])}"
+                                   + (f" · Test code {code}" + (f" ({code_entry['subject']})" if code_entry else "") if code else ""))
+            self.test_code_button.setText(f"Test code: {code}" if code else "Set test code")
             self.fact_labels["questions"].setText(str(len(c["questions"])))
             self.fact_labels["options"].setText(", ".join(map(str, c["sheet"]["options"])))
             self.fact_labels["sets"].setText(", ".join(c["sheet"]["set_codes"]) if len(c["sheet"]["set_codes"]) > 1 else "One paper")
@@ -994,6 +1005,47 @@ class MainWindow(QMainWindow):
             return self.repo.reference_values("classes")
         return None
 
+    def manage_test_codes(self) -> list[dict[str, str]]:
+        dialog = TestCodesDialog(self.repo, self, manage_subjects=lambda: self.manage_reference_data(subjects_only=True))
+        dialog.exec()
+        for test in self.repo.tests():           # a code's subject may have changed: re-check every test
+            try:
+                self.repo.reconcile_test_code_flags(int(test["id"]))
+            except Exception:
+                continue
+        self._after_test_code_change()
+        return self.repo.test_codes()
+
+    def _after_test_code_change(self) -> None:
+        if self.active_test_id is not None:
+            self.repo.reconcile_test_code_flags(self.active_test_id)
+        self.refresh_tests(self.active_test_id)
+        if self.batch_id is not None:
+            self.result_records = self.repo.results_for_batch(self.batch_id)
+            if self._current_page == "review":
+                self.load_review_table()
+            else:
+                self._review_dirty = True
+
+    def assign_test_code(self):
+        if not self.config or self.active_test_id is None:
+            alert(self, "No test selected", "Select a test first.")
+            return
+        if self._scan_worker is not None:
+            alert(self, "A scan is running", "Wait for the scan to finish before changing the test code.", "warn")
+            return
+        self.review_page.flush_drafts()
+        dialog = TestCodePickerDialog(self.repo, self.config, self, manage_codes=self.manage_test_codes)
+        if not dialog.exec():
+            return
+        try:
+            self.config = self.repo.set_test_code(self.active_test_id, dialog.selected_code)
+        except Exception as exc:
+            alert(self, "Could not save the test code", str(exc), "bad")
+            return
+        self._after_test_code_change()
+        self.toast(f"Test code set to {dialog.selected_code}" if dialog.selected_code else "Test code removed")
+
     def new_test(self):
         if self._scan_worker is not None:
             return
@@ -1003,7 +1055,8 @@ class MainWindow(QMainWindow):
                                manage_subjects=lambda: self.manage_reference_data(subjects_only=True),
                                manage_classes=lambda: self.manage_reference_data(classes_only=True),
                                edit_class=lambda old, new: self.repo.rename_reference_value("classes", old, new),
-                               edit_subject=lambda old, new: self.repo.rename_reference_value("subjects", old, new))
+                               edit_subject=lambda old, new: self.repo.rename_reference_value("subjects", old, new),
+                               test_codes=self.repo.test_codes, manage_test_codes=self.manage_test_codes)
         dialog.institute.setText(self.repo.get_setting("institute_name", "QualifyIAS"))
         if not dialog.exec():
             return
