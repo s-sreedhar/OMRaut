@@ -806,3 +806,27 @@ def test_tests_search_students_edit_and_reference_dialog(tmp_path):
     assert ref_dlg.lists["classes"].item(0).text() == "11B"
     ref_dlg.close()
     window.close()
+
+
+def test_review_remove_sheet_drops_it_from_results_and_logs_it(tmp_path, monkeypatch):
+    config, paths = _scan_fixture(tmp_path, [(), (("answer", "3", "A"),)])   # sheet 2 needs review
+    app, window = _window(tmp_path)
+    window.refresh_tests(window.repo.save_test(config))
+    window._process_scan_files(paths)
+    page = window.review_page
+    assert len(page.records) == 2 and page.pending_count() == 1
+    row = next(i for i, record in enumerate(window.result_records) if record["review_required"])
+    removed_id = int(window.result_records[row]["id"])
+    page.select_row(row)
+    import omr_exam.review as review_module
+    monkeypatch.setattr(review_module, "confirm", lambda *args, **kwargs: False)
+    page.remove_sheets()                                        # cancelled: nothing changes
+    assert len(window.repo.results_for_batch(window.batch_id)) == 2
+    monkeypatch.setattr(review_module, "confirm", lambda *args, **kwargs: True)
+    page.remove_sheets()
+    remaining = window.repo.results_for_batch(window.batch_id)
+    assert [int(r["id"]) for r in remaining] == [int(r["id"]) for r in window.result_records]
+    assert removed_id not in {int(r["id"]) for r in remaining} and len(remaining) == 1
+    assert len(page.records) == 1 and page.pending_count() == 0   # the flagged sheet no longer blocks exports
+    assert any("removed from results" in entry["message"] for entry in window.repo.batch_log(window.batch_id))
+    window.close()

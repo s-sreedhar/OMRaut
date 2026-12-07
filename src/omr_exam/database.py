@@ -494,6 +494,28 @@ class Repository:
                 drafts[int(result_id)] = value
         return drafts
 
+    def delete_results(self, batch_id: int, result_ids: list[int]) -> int:
+        """Remove scanned sheets from a batch so they no longer count in results; logged in the batch log."""
+        ids = sorted({int(result_id) for result_id in result_ids})
+        if not ids:
+            return 0
+        with _database_connection(self.path) as db:
+            removed = 0
+            for result_id in ids:
+                row = db.execute("SELECT roll_number,image_path FROM results WHERE id=? AND batch_id=?",
+                                 (result_id, batch_id)).fetchone()
+                if row is None:
+                    continue
+                db.execute("DELETE FROM results WHERE id=?", (result_id,))   # drafts and audits cascade
+                source = str(row[1]).split("#", 1)[0]
+                page = str(row[1]).partition("#page=")[2].split("#", 1)[0]
+                db.execute("INSERT INTO batch_log(batch_id,level,source_file,message) VALUES (?,?,?,?)",
+                           (batch_id, "INFO", source,
+                            f"Sheet removed from results by the operator (roll {row[0] or 'blank'}"
+                            + (f", PDF page {page}" if page else "") + ")"))
+                removed += 1
+        return removed
+
     def clear_review_drafts(self, result_ids: list[int]) -> None:
         if not result_ids:
             return

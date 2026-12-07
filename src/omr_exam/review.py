@@ -28,7 +28,7 @@ from omr_exam.ocr import name_box_mm
 from omr_exam.test_codes import TEST_CODE_DIGITS, describe_code, expected_test_code, test_code_flags
 from omr_exam.widgets import (QUEUE_BADGE, QUEUE_SUB, QUEUE_TITLE, QUEUE_TONE, Banner, EmptyState, Pill,
                               QueueDelegate, Segmented, SheetViewer, alert, button, card, combo, divider, grid_table,
-                              kbd, label, table)
+                              confirm, kbd, label, table)
 
 COL_ROLL, COL_NAME, COL_SET, COL_SCORE, COL_REVIEWED, COL_FLAGS, COL_IMAGE = range(7)
 FIRST_ANSWER_COLUMN = 7
@@ -332,6 +332,10 @@ class ReviewPage(QWidget):
                                       "Validate every sheet in this batch and save all corrections together (Ctrl+S)")
         self.save_all_button.setAccessibleName("Save all corrections")
         head.addWidget(self.save_all_button, 0, Qt.AlignBottom)
+        self.remove_sheet_button = button("Remove sheet", self.remove_sheets, "danger", "trash",
+                                          "Remove the open sheet (or the selected grid rows) so it is not counted in results")
+        self.remove_sheet_button.setAccessibleName("Remove sheet from results")
+        head.addWidget(self.remove_sheet_button, 0, Qt.AlignBottom)
         root.addLayout(head)
 
         self.summary = Banner("No batch loaded. Scan sheets or open a saved batch.", "info")
@@ -902,6 +906,8 @@ class ReviewPage(QWidget):
         self.progress_host.setVisible(has_batch)
         self.mode.setEnabled(has_batch)
         self.save_all_button.setVisible(has_batch and self.mode.current() == "grid")
+        self.remove_sheet_button.setVisible(has_batch)
+        self.remove_sheet_button.setText("Remove selected sheets" if self.mode.current() == "grid" else "Remove sheet")
         if not has_batch:
             self.batch_pill.set("No batch open", "neutral")
             self.summary.set("No batch loaded. Scan sheets or open a saved batch.", "info")
@@ -1946,6 +1952,50 @@ class ReviewPage(QWidget):
         else:
             self._show_sheet(row)
             self.apply_filter()
+
+    def _rows_to_remove(self) -> list[int]:
+        if self.mode.current() == "grid":
+            rows = sorted({index.row() for index in self.table.selectedIndexes()})
+            if not rows and self.table.currentRow() >= 0:
+                rows = [self.table.currentRow()]
+            return [row for row in rows if 0 <= row < len(self.records)]
+        return [self._row] if 0 <= self._row < len(self.records) else []
+
+    def remove_sheets(self) -> None:
+        """Remove scanned sheets (e.g. spoiled, duplicate or wrong-exam sheets) so they are not counted in results."""
+        window = self.window_
+        if window.batch_id is None or not self.records:
+            return
+        rows = self._rows_to_remove()
+        if not rows:
+            alert(self, "No sheet selected", "Open a sheet, or select rows in the grid, to remove it.")
+            return
+        names = []
+        for row in rows[:5]:
+            record = self.records[row]
+            source = Path(str(record.get("image_path") or "").split("#", 1)[0]).name or "sheet"
+            page = str(record.get("image_path") or "").partition("#page=")[2].split("#", 1)[0]
+            names.append(f"{record.get('roll_number') or 'no roll number'} · {source}" + (f" (page {page})" if page else ""))
+        more = f"<br>… and {len(rows) - 5} more" if len(rows) > 5 else ""
+        count = f"{len(rows)} sheet{'s' if len(rows) != 1 else ''}"
+        if not confirm(self, f"Remove {count} from results?",
+                       f"{'<br>'.join(names)}{more}<br><br>Removed sheets are not counted in scores, ranks or exports. "
+                       "The scan file itself is not deleted; scan it again to bring the sheet back.",
+                       f"Remove {count}", danger=True):
+            return
+        self.flush_drafts()
+        try:
+            removed = window.repo.delete_results(window.batch_id, [int(self.records[row]["id"]) for row in rows])
+            window.repo.reconcile_batch_roster_flags(window.batch_id)   # a duplicate roll number may now be resolved
+        except Exception as exc:
+            alert(self, "Could not remove the sheet", str(exc), "bad")
+            return
+        window.result_records = window.repo.results_for_batch(window.batch_id)
+        self.load()
+        if self.records and self.mode.current() == "sheet":
+            self.select_row(min(rows[0], len(self.records) - 1))
+        window.refresh_dashboard()
+        window.toast(f"Removed {removed} sheet{'s' if removed != 1 else ''} from results")
 
     def save_all(self) -> None:
         """Grid view: validate every sheet and commit all corrections in one transaction."""
