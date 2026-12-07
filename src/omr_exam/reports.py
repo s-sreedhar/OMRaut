@@ -1054,8 +1054,12 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
     test_title = str(config.get("test", {}).get("title") or "")
     test_date = _format_mark_list_date(config.get("test", {}).get("date"))
     class_name = str(config.get("test", {}).get("class") or "").strip()
+    test_code = str(config.get("test", {}).get("test_code") or "").strip()
+    mode = str(config.get("test", {}).get("mode") or "Offline").strip() or "Offline"
+    centre_title = f"{test_title} - {mode}"
     subtitle_left = f"{test_title} - {test_date} (Max. Marks: {max_label})" if test_date else f"{test_title} (Max. Marks: {max_label})"
     subtitle_right = f"Class : {class_name}" if class_name else "Class :"
+    code_line = f"Test Code : {test_code}" if test_code else "Test Code : -"
 
     left_margin = 54
     right_margin = 54
@@ -1064,7 +1068,7 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         pagesize=A4,
         leftMargin=left_margin,
         rightMargin=right_margin,
-        topMargin=96,
+        topMargin=112,
         bottomMargin=36,
         title=f"Mark List - {test_title}",
     )
@@ -1089,9 +1093,17 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         canvas_obj.setFillColor(colors.HexColor("#111827"))
         canvas_obj.setFont("Helvetica-Bold", 14.0)
         canvas_obj.drawString(left_margin, page_h - 46, "Mark List")
+        # Exam name centred under the title, e.g. "MITAKSHARA PRELIMS 2027 - Offline".
+        title_font, title_size = "Helvetica-Bold", 12.0
+        max_title_w = page_w - left_margin - right_margin
+        while title_size > 8 and canvas_obj.stringWidth(centre_title, title_font, title_size) > max_title_w:
+            title_size -= 0.5
+        canvas_obj.setFont(title_font, title_size)
+        canvas_obj.drawCentredString(page_w / 2, page_h - 70, centre_title)
         canvas_obj.setFont("Helvetica", 9.5)
-        canvas_obj.drawString(left_margin, page_h - 74, subtitle_left)
-        canvas_obj.drawRightString(page_w - right_margin, page_h - 74, subtitle_right)
+        canvas_obj.drawString(left_margin, page_h - 90, subtitle_left)
+        canvas_obj.drawRightString(page_w - right_margin, page_h - 90, subtitle_right)
+        canvas_obj.drawString(left_margin, page_h - 104, code_line)
         canvas_obj.restoreState()
 
     name_style = ParagraphStyle(

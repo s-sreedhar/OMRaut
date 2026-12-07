@@ -202,6 +202,7 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
     config = create_test_config(
         title="ECONOMICS_22", test_date="2025-09-22", class_name="12A", subject="Economics",
         question_count=50, options=["A", "B", "C", "D"], roll_number_digits=8, set_codes=["A"], columns=2,
+        test_code="1001",
     )
     # 50 questions * +4 = 200 max marks, -1 wrong
     config["scoring"] = {"correct": 4.0, "incorrect": -1.0, "blank": 0.0, "bonus_questions": [], "dropped_questions": [], "partial_credit": {}}
@@ -243,6 +244,8 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
         page1 = doc[1].get_text()
         for page_text in (page0, page1):
             assert "Mark List" in page_text
+            assert "ECONOMICS_22 - Offline" in page_text
+            assert "Test Code : 1001" in page_text
             assert "ECONOMICS_22 - 22/09/2025 (Max. Marks: 200)" in page_text
             assert "Class : 12A" in page_text
             assert "Total" in page_text

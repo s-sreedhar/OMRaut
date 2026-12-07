@@ -414,6 +414,7 @@ def test_test_builder_and_dialogs_accessibility_and_workflows(tmp_path: Path, mo
         assert new_dlg.customize.isVisible()
         new_dlg.question_count.setValue(10)
         new_dlg.use_sets.setChecked(True)
+        new_dlg.test_code.addItem('1001', '1001'); new_dlg.test_code.setCurrentIndex(new_dlg.test_code.findData('1001'))
         new_dlg.attempt_accept()
         created_cfg = new_dlg.result_config
         assert created_cfg["test"]["title"] == "Midterm Science"

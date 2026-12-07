@@ -148,6 +148,7 @@ def test_new_test_and_answer_key_dialogs_support_single_paper_mode():
     dialog.use_sets.setChecked(False)
     assert not dialog.add_set_button.isEnabled()
     assert "one paper" in dialog.summary.text()
+    dialog.test_code.addItem('1001', '1001'); dialog.test_code.setCurrentIndex(dialog.test_code.findData('1001'))
     dialog.attempt_accept()
     config = dialog.result_config
     assert config["sheet"]["set_codes"] == ["A"]
@@ -248,6 +249,7 @@ def test_window_is_light_and_workflow_pages_work(tmp_path):
     dialog.question_count.setValue(24)
     assert "24 questions" in dialog.summary.text()
     dialog.question_count.setValue(25)
+    dialog.test_code.addItem('1001', '1001'); dialog.test_code.setCurrentIndex(dialog.test_code.findData('1001'))
     dialog.attempt_accept()
     config = dialog.result_config
     assert len(config["questions"]) == 25

@@ -107,7 +107,7 @@ class NewTestDialog(QDialog):
         self.manage_test_codes_handler = manage_test_codes
         self.test_code = combo(240)
         self.test_code.setAccessibleName("Test code")
-        self.test_code.setToolTip("Optional: the code students bubble in the TEST CODE box. Review flags sheets with a different code.")
+        self.test_code.setToolTip("Required: the code students bubble in the TEST CODE box. Review flags sheets with a different code.")
         self.date = QDateEdit(QDate.currentDate()); self.date.setCalendarPopup(True); self.date.setDisplayFormat("d MMM yyyy")
         self.date.setAccessibleName("Test date")
         self.date.setToolTip("Select the date of the exam")
@@ -242,8 +242,8 @@ class NewTestDialog(QDialog):
         root.addLayout(subject_heading)
         root.addWidget(self.subject_list)
         code_row = QHBoxLayout()
-        code_row.addWidget(_label("Test code", "hint", wrap=False))
-        code_row.addWidget(_label("Optional · only codes mapped to the selected subjects are listed", "muted"))
+        code_row.addWidget(_label("Test code *", "hint", wrap=False))
+        code_row.addWidget(_label("Required · only codes mapped to the selected subjects are listed", "muted"))
         code_row.addStretch(1)
         code_row.addWidget(self.test_code)
         if self.manage_test_codes_handler is not None:
@@ -629,6 +629,8 @@ class NewTestDialog(QDialog):
         missing = [(field, name) for field, name in ((self.title, "a test title"), (self.class_name, "the class")) if not field.text().strip()]
         if not self.selected_subjects():
             missing.append((self.subject_list, "at least one subject"))
+        if not (self.test_code.currentData() or ""):
+            missing.append((self.test_code, "a test code (use Manage test codes to add one for the selected subjects)"))
         if missing:
             for field, _name in missing:
                 target = field.edit if isinstance(field, SuggestField) else field
@@ -1714,7 +1716,7 @@ class TestCodesDialog(AppDialog):
 
 
 class TestCodePickerDialog(AppDialog):
-    """Choose (or clear) the test code given to one test."""
+    """Choose the test code given to one test (every test needs one)."""
 
     __test__ = False  # not a pytest test class
 
@@ -1752,7 +1754,7 @@ class TestCodePickerDialog(AppDialog):
         entry = next((item for item in self.repo.test_codes() if item["code"] == data), None)
         subjects = {str(s).casefold() for s in self.config["test"].get("subjects", [])}
         if not data:
-            self.note.setText("No test code: sheets are only flagged when their code belongs to a different subject.")
+            self.note.setText(f"<span style='color:{theme.BAD}'>Every test needs a test code. Choose one, or add it with Manage test codes.</span>")
         elif entry and entry["subject"].casefold() not in subjects:
             self.note.setText(f"<span style='color:{theme.BAD}'>Code {data} is mapped to {entry['subject']}, "
                               f"which is not a subject of this test.</span>")
@@ -1763,7 +1765,7 @@ class TestCodePickerDialog(AppDialog):
         data = self.picker.currentData() or ""
         entry = next((item for item in self.repo.test_codes() if item["code"] == data), None)
         subjects = {str(s).casefold() for s in self.config["test"].get("subjects", [])}
-        if entry and entry["subject"].casefold() not in subjects:
+        if not data or (entry and entry["subject"].casefold() not in subjects):
             self._update_note()
             return
         self.selected_code = data
@@ -1771,11 +1773,11 @@ class TestCodePickerDialog(AppDialog):
 
 
 def populate_test_code_combo(widget: QComboBox, catalog: list[dict[str, str]], subjects: list[str], selected: str = "") -> None:
-    """Fill a combo with 'No test code' plus catalog codes whose subject is part of the test."""
+    """Fill a combo with a 'Choose a test code' placeholder plus catalog codes whose subject is part of the test."""
     allowed = {str(value).strip().casefold() for value in subjects}
     widget.blockSignals(True)
     widget.clear()
-    widget.addItem("No test code", "")
+    widget.addItem("Choose a test code…", "")
     for entry in catalog:
         if not allowed or entry["subject"].casefold() in allowed or entry["code"] == selected:
             text = f"{entry['code']} · {entry['subject']}" + (f" · {entry['description']}" if entry["description"] else "")

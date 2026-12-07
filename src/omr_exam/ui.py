@@ -819,7 +819,11 @@ class MainWindow(QMainWindow):
         self.test_code_button = button("Set test code", self.assign_test_code, "ghost", "settings",
                                        "Choose the test code students bubble for this test; Review flags sheets with another code")
         self.test_code_button.setAccessibleName("Set test code")
-        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.export_config_button, self.export_keys_button):
+        self.download_results_button = button("Download results (Mark List PDF)", self.download_test_results, "", "download",
+                                              "Save the ranked mark list for every batch of this exam as a PDF")
+        self.download_results_button.setAccessibleName("Download exam results")
+        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.download_results_button,
+                       self.export_config_button, self.export_keys_button):
             dl.addWidget(action)
         dl.addStretch(1)
         dl.addWidget(divider())
@@ -841,7 +845,8 @@ class MainWindow(QMainWindow):
         QWidget.setTabOrder(self.key_button, self.sheet_button)
         QWidget.setTabOrder(self.sheet_button, self.scan_button)
         QWidget.setTabOrder(self.scan_button, self.test_code_button)
-        QWidget.setTabOrder(self.test_code_button, self.export_config_button)
+        QWidget.setTabOrder(self.test_code_button, self.download_results_button)
+        QWidget.setTabOrder(self.download_results_button, self.export_config_button)
         QWidget.setTabOrder(self.export_config_button, self.export_keys_button)
         QWidget.setTabOrder(self.export_keys_button, self.delete_test_button)
         return page
@@ -947,7 +952,8 @@ class MainWindow(QMainWindow):
         if self.batch_id is None:
             self.review_page.clear_batch()
         has_test = self.config is not None
-        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.export_config_button, self.export_keys_button, self.delete_test_button):
+        for action in (self.key_button, self.sheet_button, self.scan_button, self.test_code_button, self.download_results_button,
+                       self.export_config_button, self.export_keys_button, self.delete_test_button):
             action.setEnabled(has_test)
         if self.config:
             c = self.config
@@ -956,7 +962,8 @@ class MainWindow(QMainWindow):
             code = str(c["test"].get("test_code") or "")
             code_entry = next((e for e in self.repo.test_codes() if e["code"] == code), None) if code else None
             self.test_info.setText(f"Class {c['test']['class']} · {', '.join(c['test']['subjects'])}"
-                                   + (f" · Test code {code}" + (f" ({code_entry['subject']})" if code_entry else "") if code else ""))
+                                   + (f" · Test code {code}" + (f" ({code_entry['subject']})" if code_entry else "") if code
+                                      else " · No test code yet: set one"))
             self.test_code_button.setText(f"Test code: {code}" if code else "Set test code")
             self.fact_labels["questions"].setText(str(len(c["questions"])))
             self.fact_labels["options"].setText(", ".join(map(str, c["sheet"]["options"])))
@@ -1092,7 +1099,19 @@ class MainWindow(QMainWindow):
         if not file:
             return
         try:
-            test_id = self.repo.save_test(load_config(file))
+            config = load_config(file)
+        except Exception as exc:
+            alert(self, "This file could not be imported", str(exc), "bad")
+            return
+        if not str(config["test"].get("test_code") or "").strip():
+            # Every exam needs a test code: ask for one before the test is saved.
+            dialog = TestCodePickerDialog(self.repo, config, self, manage_codes=self.manage_test_codes)
+            if not dialog.exec():
+                self.toast("Import cancelled: every test needs a test code")
+                return
+            config["test"]["test_code"] = dialog.selected_code
+        try:
+            test_id = self.repo.save_test(config)
             self.refresh_tests(test_id)
             self.show_page("tests")
             self.toast("Test imported")
@@ -2614,9 +2633,31 @@ class MainWindow(QMainWindow):
                    "Open folder", "Close"):
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
+    def _ensure_test_code(self) -> bool:
+        """Every exam must have a test code before results are exported; ask for one if it is missing."""
+        if not self.config or str(self.config["test"].get("test_code") or "").strip():
+            return bool(self.config)
+        alert(self, "Set a test code first", "Every exam needs a test code. Choose one for this test; it is printed on the mark list.", "warn")
+        self.assign_test_code()
+        return bool(str(self.config["test"].get("test_code") or "").strip())
+
+    def download_test_results(self):
+        """Save the ranked Mark List PDF for every batch of the selected exam."""
+        if not self.config or self.active_test_id is None:
+            alert(self, "No test selected", "Select a test first.")
+            return
+        if not self._ensure_test_code():
+            return
+        records = self._combined_records()
+        if records is None:
+            return
+        self.export_results("mark-list", checked=True, records=records)
+
     def _exports_allowed(self) -> bool:
         if not self.config or not self.result_records:
             alert(self, "No results yet", "Scan a batch of sheets first.")
+            return False
+        if not self._ensure_test_code():
             return False
         if self.batch_id is not None:
             status = self.repo.batch_status(self.batch_id)

@@ -178,6 +178,10 @@ def test_create_button_works_with_low_filled_sensitivity_and_shows_errors_by_the
     dialog.mark_threshold.setValue(0.05)
     assert dialog.faint_threshold.value() < dialog.mark_threshold.value()     # clamped instead of failing later
     dialog.attempt_accept()
+    assert dialog.result() != dialog.DialogCode.Accepted                     # a test code is required
+    assert "test code" in dialog.form_error.text()
+    dialog.test_code.addItem('1001', '1001'); dialog.test_code.setCurrentIndex(dialog.test_code.findData('1001'))
+    dialog.attempt_accept()
     assert dialog.result() == dialog.DialogCode.Accepted
     assert dialog.result_config["reader"]["mark_threshold"] == pytest.approx(0.05)
 
