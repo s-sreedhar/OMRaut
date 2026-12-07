@@ -1058,10 +1058,10 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
     mode = str(config.get("test", {}).get("mode") or "Offline").strip() or "Offline"
     subject_name = str(config.get("test", {}).get("test_code_subject") or "").strip() or ", ".join(
         str(value).strip() for value in (config.get("test", {}).get("subjects") or []) if str(value).strip())
-    # Centred block: subject, "<test name> - Offline", "Test Code : <code>".
+    # Centred block: "<test name> - Offline", subject, "Test Code : <code>".
     centre_lines = [(line, font, size) for line, font, size in (
-        (subject_name, "Helvetica-Bold", 13.0),
-        (f"{test_title} - {mode}", "Helvetica-Bold", 11.5),
+        (f"{test_title} - {mode}", "Helvetica-Bold", 13.0),
+        (subject_name, "Helvetica-Bold", 11.5),
         (f"Test Code : {test_code}" if test_code else "", "Helvetica", 10.0),
     ) if line]
     subtitle_left = f"{test_title} - {test_date} (Max. Marks: {max_label})" if test_date else f"{test_title} (Max. Marks: {max_label})"

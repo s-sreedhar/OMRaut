@@ -242,6 +242,8 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
         assert len(doc) >= 2
         page0 = doc[0].get_text()
         page1 = doc[1].get_text()
+        header = [line.strip() for line in page0.splitlines() if line.strip()]
+        assert header.index("ECONOMICS_22 - Offline") < header.index("Economics") < header.index("Test Code : 1001")
         for page_text in (page0, page1):
             assert "Mark List" in page_text
             assert "ECONOMICS_22 - Offline" in page_text
