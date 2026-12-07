@@ -378,9 +378,12 @@ class Repository:
                 continue
         return titles
 
-    def set_test_code(self, test_id: int, code: str | None) -> dict[str, Any]:
-        """Give a test a code (or clear it with an empty value), then re-check its saved sheets."""
+    def set_test_code(self, test_id: int, code: str | None, *, test_name: str | None = None,
+                      mode: str | None = None) -> dict[str, Any]:
+        """Give a test a code (or clear it with an empty value) and, optionally, its Mark List test name and mode,
+        then re-check its saved sheets."""
         from omr_exam.config import validate_config
+        from omr_exam.test_builder import clean_mode
         config = self.config_for_test(test_id)
         old_json = json.dumps(config, ensure_ascii=False)
         code = str(code or "").strip()
@@ -388,6 +391,13 @@ class Repository:
             config["test"]["test_code"] = code
         else:
             config["test"].pop("test_code", None)
+        if test_name is not None:
+            if str(test_name).strip():
+                config["test"]["test_name"] = str(test_name).strip()
+            else:
+                config["test"].pop("test_name", None)
+        if mode is not None:
+            config["test"]["mode"] = clean_mode(mode)
         validate_config(config)
         with _database_connection(self.path) as db:
             db.execute("INSERT INTO config_audit(test_id,old_config_json,new_config_json) VALUES (?,?,?)",

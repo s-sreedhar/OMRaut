@@ -202,7 +202,7 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
     config = create_test_config(
         title="ECONOMICS_22", test_date="2025-09-22", class_name="12A", subject="Economics",
         question_count=50, options=["A", "B", "C", "D"], roll_number_digits=8, set_codes=["A"], columns=2,
-        test_code="1001",
+        test_code="1001", test_name="Sectional Test - 2", mode="offline",
     )
     # 50 questions * +4 = 200 max marks, -1 wrong
     config["scoring"] = {"correct": 4.0, "incorrect": -1.0, "blank": 0.0, "bonus_questions": [], "dropped_questions": [], "partial_credit": {}}
@@ -243,14 +243,13 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
         page0 = doc[0].get_text()
         page1 = doc[1].get_text()
         header = [line.strip() for line in page0.splitlines() if line.strip()]
-        assert header.index("ECONOMICS_22 - Offline") < header.index("Economics") < header.index("Test Code : 1001")
+        order = [header.index(text) for text in ("ECONOMICS_22", "Economics", "Sectional Test - 2", "Test Code : 1001")]
+        assert order == sorted(order)                          # programme, subject, test name, test code
         for page_text in (page0, page1):
             assert "Mark List" in page_text
-            assert "ECONOMICS_22 - Offline" in page_text
-            assert "Economics" in page_text                      # subject name line
-            assert "Test Code : 1001" in page_text
-            assert "ECONOMICS_22 - 22/09/2025 (Max. Marks: 200)" in page_text
-            assert "Class : 12A" in page_text
+            for text in ("ECONOMICS_22", "Economics", "Sectional Test - 2", "Test Code : 1001",
+                         "Date : 22/09/2025", "Max. Marks : 200", "Mode : Offline"):
+                assert text in page_text
             assert "Total" in page_text
             for col in ("Roll No", "Name", "R", "W", "B", "Marks", "%", "Rank"):
                 assert col in page_text
@@ -383,3 +382,19 @@ def test_ui_sheet_and_exam_pdf_downloads_append_pdf_extension_and_keep_logo(tmp_
     finally:
         window.close()
         app.processEvents()
+
+
+
+def test_mark_list_mode_and_test_name_are_validated_and_saved(tmp_path):
+    from omr_exam.database import Repository
+    with pytest.raises(ValueError):
+        create_test_config(title="T", test_date="2026-12-06", class_name="SECTIONAL TEST", subject="GS", question_count=5,
+                           options=["A", "B", "C", "D"], roll_number_digits=6, set_codes=["A"], mode="hybrid")
+    config = create_test_config(title="T", test_date="2026-12-06", class_name="SECTIONAL TEST", subject="GS", question_count=5,
+                                options=["A", "B", "C", "D"], roll_number_digits=6, set_codes=["A"], test_code="1001")
+    assert config["test"]["mode"] == "Offline" and "test_name" not in config["test"]
+    repo = Repository(tmp_path / "omr.sqlite3")
+    test_id = repo.save_test(config)
+    saved = repo.set_test_code(test_id, "1001", test_name="Sectional Test - 3", mode="Online")
+    assert saved["test"]["test_name"] == "Sectional Test - 3" and saved["test"]["mode"] == "Online"
+    assert repo.config_for_test(test_id)["test"]["mode"] == "Online"

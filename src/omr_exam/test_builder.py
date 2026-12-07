@@ -91,6 +91,18 @@ def sheet_capacity_summary(question_count: int, options: list[str] | int = 4, co
     }
 
 
+TEST_MODES = ("Offline", "Online")
+
+
+def clean_mode(value: str | None) -> str:
+    """'Offline' or 'Online' (case-insensitive); anything blank means Offline."""
+    text = str(value or "").strip().casefold() or "offline"
+    for mode in TEST_MODES:
+        if mode.casefold() == text:
+            return mode
+    raise ValueError("Mode must be Offline or Online")
+
+
 def create_test_config(*, title: str, test_date: str | None, class_name: str,
                        subject: str | None = None, subjects: list[str] | None = None,
                        question_count: int, options: list[str], roll_number_digits: int,
@@ -103,7 +115,7 @@ def create_test_config(*, title: str, test_date: str | None, class_name: str,
                        partial_credit: dict[str, float] | None = None,
                        mark_threshold: float = 0.24, faint_threshold: float = 0.07,
                        institute: str = "", sheet_questions: int | None = None,
-                       test_code: str | None = None) -> dict[str, Any]:
+                       test_code: str | None = None, test_name: str = "", mode: str = "Offline") -> dict[str, Any]:
     title, class_name = title.strip(), class_name.strip()
     selected_subjects = [str(value).strip() for value in (subjects if subjects is not None else [subject or ""]) if str(value).strip()]
     if not title or not class_name or not selected_subjects:
@@ -171,5 +183,8 @@ def create_test_config(*, title: str, test_date: str | None, class_name: str,
     if str(test_code or "").strip():
         from omr_exam.test_codes import clean_test_code
         config["test"]["test_code"] = clean_test_code(test_code)
+    if str(test_name or "").strip():
+        config["test"]["test_name"] = str(test_name).strip()
+    config["test"]["mode"] = clean_mode(mode)
     validate_config(config)
     return config

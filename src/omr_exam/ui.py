@@ -817,7 +817,7 @@ class MainWindow(QMainWindow):
                                          "Permanently remove this test and its scan results")
         self.delete_test_button.setAccessibleName("Delete this test")
         self.test_code_button = button("Set test code", self.assign_test_code, "ghost", "settings",
-                                       "Choose the test code students bubble for this test; Review flags sheets with another code")
+                                       "Choose the test code, test name / number and mode (Offline / Online) printed on the Mark List")
         self.test_code_button.setAccessibleName("Set test code")
         self.download_results_button = button("Download results (Mark List PDF)", self.download_test_results, "", "download",
                                               "Save the ranked mark list for every batch of this exam as a PDF")
@@ -1064,7 +1064,8 @@ class MainWindow(QMainWindow):
         if not dialog.exec():
             return
         try:
-            self.config = self.repo.set_test_code(self.active_test_id, dialog.selected_code)
+            self.config = self.repo.set_test_code(self.active_test_id, dialog.selected_code,
+                                                  test_name=dialog.selected_test_name, mode=dialog.selected_mode)
         except Exception as exc:
             alert(self, "Could not save the test code", str(exc), "bad")
             return
@@ -1110,6 +1111,9 @@ class MainWindow(QMainWindow):
                 self.toast("Import cancelled: every test needs a test code")
                 return
             config["test"]["test_code"] = dialog.selected_code
+            if dialog.selected_test_name:
+                config["test"]["test_name"] = dialog.selected_test_name
+            config["test"]["mode"] = dialog.selected_mode
         try:
             test_id = self.repo.save_test(config)
             self.refresh_tests(test_id)

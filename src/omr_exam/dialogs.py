@@ -23,7 +23,7 @@ from omr_exam.config import validate_config
 from omr_exam.ingest import scan_pages
 from omr_exam.layout import MAX_SET_CODES, maximum_columns_for_options, maximum_questions_per_column
 from omr_exam.templates import TEMPLATES, TestTemplate, build_from_template
-from omr_exam.test_builder import parse_partial_credit, parse_question_list, sheet_capacity_summary
+from omr_exam.test_builder import TEST_MODES, parse_partial_credit, parse_question_list, sheet_capacity_summary
 from omr_exam.theme import BAD_BG, GOOD_BG
 from omr_exam.widgets import (AppDialog, Banner, ChoiceDelegate, ExcelFillTable, PillDelegate, Segmented, SubjectDelegate,
                               SuggestField, TintDelegate, alert, ask_text, button, card, combo, confirm, divider, grid_table, label, table)
@@ -108,6 +108,7 @@ class NewTestDialog(QDialog):
         self.test_code = combo(240)
         self.test_code.setAccessibleName("Test code")
         self.test_code.setToolTip("Required: the code students bubble in the TEST CODE box. Review flags sheets with a different code.")
+        self.test_name, self.mode = mark_list_detail_fields()
         self.date = QDateEdit(QDate.currentDate()); self.date.setCalendarPopup(True); self.date.setDisplayFormat("d MMM yyyy")
         self.date.setAccessibleName("Test date")
         self.date.setToolTip("Select the date of the exam")
@@ -250,6 +251,12 @@ class NewTestDialog(QDialog):
             code_row.addWidget(button("Manage test codes", self._manage_test_codes, "ghost", "settings",
                                       "Create test codes and map each one to a subject"))
         root.addLayout(code_row)
+        details_row = QHBoxLayout()
+        details_row.addWidget(_label("Test name / number", "hint", wrap=False))
+        details_row.addWidget(self.test_name, 1)
+        details_row.addWidget(_label("Mode", "hint", wrap=False))
+        details_row.addWidget(self.mode)
+        root.addLayout(details_row)
         self._refresh_test_codes()
         self.test_code.currentIndexChanged.connect(self._update_summary)
         self.form_error = _label("", "hint")
@@ -623,7 +630,8 @@ class NewTestDialog(QDialog):
             blank_points=self.blank_points.value(), bonus_questions=self._numbers(self.bonus.text()),
             dropped_questions=self._numbers(self.dropped.text()), partial_credit=partial_credit,
             mark_threshold=self.mark_threshold.value(), faint_threshold=self.faint_threshold.value(),
-            institute=self.institute.text(), test_code=self.test_code.currentData() or None)
+            institute=self.institute.text(), test_code=self.test_code.currentData() or None,
+            test_name=self.test_name.text(), mode=self.mode.currentText())
 
     def attempt_accept(self):
         missing = [(field, name) for field, name in ((self.title, "a test title"), (self.class_name, "the class")) if not field.text().strip()]
@@ -1735,6 +1743,16 @@ class TestCodePickerDialog(AppDialog):
         self.body.addLayout(row)
         self.note = label("", "hint")
         self.body.addWidget(self.note)
+        self.test_name, self.mode = mark_list_detail_fields()
+        self.test_name.setText(str(config.get("test", {}).get("test_name") or ""))
+        self.mode.setCurrentText(str(config.get("test", {}).get("mode") or "Offline"))
+        details = QGridLayout()
+        details.addWidget(label("Test name / number (printed on the Mark List)", "hint"), 0, 0)
+        details.addWidget(self.test_name, 1, 0)
+        details.addWidget(label("Mode", "hint"), 0, 1)
+        details.addWidget(self.mode, 1, 1)
+        details.setColumnStretch(0, 1)
+        self.body.addLayout(details)
         self.picker.currentIndexChanged.connect(self._update_note)
         self._populate(str(config.get("test", {}).get("test_code") or ""))
         self.add_button("Cancel", accept=False)
@@ -1769,7 +1787,23 @@ class TestCodePickerDialog(AppDialog):
             self._update_note()
             return
         self.selected_code = data
+        self.selected_test_name = self.test_name.text().strip()
+        self.selected_mode = self.mode.currentText()
         self.accept()
+
+
+def mark_list_detail_fields() -> tuple[QLineEdit, QComboBox]:
+    """The 'Test name / number' and 'Mode' inputs printed in the Mark List header."""
+    test_name = QLineEdit()
+    test_name.setPlaceholderText("e.g. Sectional Test - 2")
+    test_name.setClearButtonEnabled(True)
+    test_name.setAccessibleName("Test name or number")
+    test_name.setToolTip("Printed under the subject on the Mark List, e.g. 'Sectional Test - 2'. Blank uses the class.")
+    mode = combo(120)
+    mode.addItems(list(TEST_MODES))
+    mode.setAccessibleName("Exam mode")
+    mode.setToolTip("Printed on the Mark List as 'Mode : Offline' or 'Mode : Online'")
+    return test_name, mode
 
 
 def populate_test_code_combo(widget: QComboBox, catalog: list[dict[str, str]], subjects: list[str], selected: str = "") -> None:

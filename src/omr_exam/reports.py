@@ -1058,14 +1058,18 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
     mode = str(config.get("test", {}).get("mode") or "Offline").strip() or "Offline"
     subject_name = str(config.get("test", {}).get("test_code_subject") or "").strip() or ", ".join(
         str(value).strip() for value in (config.get("test", {}).get("subjects") or []) if str(value).strip())
-    # Centred block: "<test name> - Offline", subject, "Test Code : <code>".
+    test_name = str(config.get("test", {}).get("test_name") or "").strip() or class_name
+    # Centred block: programme (test title), subject, test name / number, "Test Code : <code>".
     centre_lines = [(line, font, size) for line, font, size in (
-        (f"{test_title} - {mode}", "Helvetica-Bold", 13.0),
-        (subject_name, "Helvetica-Bold", 11.5),
+        (test_title, "Helvetica-Bold", 14.0),
+        (subject_name, "Helvetica-Bold", 12.0),
+        (test_name, "Helvetica", 11.0),
         (f"Test Code : {test_code}" if test_code else "", "Helvetica", 10.0),
     ) if line]
-    subtitle_left = f"{test_title} - {test_date} (Max. Marks: {max_label})" if test_date else f"{test_title} (Max. Marks: {max_label})"
-    subtitle_right = f"Class : {class_name}" if class_name else "Class :"
+    # One row under it: Date (left), Max. Marks (centre), Mode (right).
+    info_left = f"Date : {test_date}" if test_date else "Date :"
+    info_centre = f"Max. Marks : {max_label}"
+    info_right = f"Mode : {mode}"
 
     left_margin = 54
     right_margin = 54
@@ -1074,7 +1078,7 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         pagesize=A4,
         leftMargin=left_margin,
         rightMargin=right_margin,
-        topMargin=150,
+        topMargin=176,
         bottomMargin=36,
         title=f"Mark List - {test_title}",
     )
@@ -1085,10 +1089,10 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         header_top = page_h - 24
         if logo_info is not None:
             logo_reader, width_px, height_px = logo_info
-            scale = min(88.0 / max(1.0, width_px), 36.0 / max(1.0, height_px))
+            scale = min(104.0 / max(1.0, width_px), 44.0 / max(1.0, height_px))
             drawn_w = width_px * scale
             drawn_h = height_px * scale
-            # Right-align logo flush with table/Class margin, cleanly above Class : line.
+            # Top-right, level with "Mark List" and flush with the table's right edge.
             canvas_obj.drawImage(
                 logo_reader,
                 page_w - right_margin - drawn_w,
@@ -1100,7 +1104,7 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         canvas_obj.setFont("Helvetica-Bold", 14.0)
         canvas_obj.drawString(left_margin, page_h - 46, "Mark List")
         max_title_w = page_w - left_margin - right_margin
-        y = page_h - 76
+        y = page_h - 82
         for text, font, size in centre_lines:
             while size > 7 and canvas_obj.stringWidth(text, font, size) > max_title_w:
                 size -= 0.5
@@ -1108,8 +1112,10 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
             canvas_obj.drawCentredString(page_w / 2, y, text)
             y -= size + 6
         canvas_obj.setFont("Helvetica", 9.5)
-        canvas_obj.drawString(left_margin, page_h - 138, subtitle_left)
-        canvas_obj.drawRightString(page_w - right_margin, page_h - 138, subtitle_right)
+        info_y = page_h - 162
+        canvas_obj.drawString(left_margin, info_y, info_left)
+        canvas_obj.drawCentredString(page_w / 2, info_y, info_centre)
+        canvas_obj.drawRightString(page_w - right_margin, info_y, info_right)
         canvas_obj.restoreState()
 
     name_style = ParagraphStyle(

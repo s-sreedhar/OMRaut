@@ -88,6 +88,15 @@
           "type": "string",
           "pattern": "^[0-9]{4}$",
           "description": "Optional 4-digit test code bubbled on the sheet; mapped to a subject in the app's test-code catalog."
+        },
+        "test_name": {
+          "type": "string",
+          "description": "Test name and number printed on the Mark List, e.g. 'Sectional Test - 2'."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["Offline", "Online"],
+          "description": "How the exam was written; printed on the Mark List. Defaults to Offline."
         }
       }
     },
