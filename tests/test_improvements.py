@@ -245,6 +245,7 @@ def test_mark_list_pdf_matches_expected_format_and_dense_ranks(tmp_path):
         for page_text in (page0, page1):
             assert "Mark List" in page_text
             assert "ECONOMICS_22 - Offline" in page_text
+            assert "Economics" in page_text                      # subject name line
             assert "Test Code : 1001" in page_text
             assert "ECONOMICS_22 - 22/09/2025 (Max. Marks: 200)" in page_text
             assert "Class : 12A" in page_text

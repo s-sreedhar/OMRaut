@@ -1056,10 +1056,16 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
     class_name = str(config.get("test", {}).get("class") or "").strip()
     test_code = str(config.get("test", {}).get("test_code") or "").strip()
     mode = str(config.get("test", {}).get("mode") or "Offline").strip() or "Offline"
-    centre_title = f"{test_title} - {mode}"
+    subject_name = str(config.get("test", {}).get("test_code_subject") or "").strip() or ", ".join(
+        str(value).strip() for value in (config.get("test", {}).get("subjects") or []) if str(value).strip())
+    # Centred block: subject, "<test name> - Offline", "Test Code : <code>".
+    centre_lines = [(line, font, size) for line, font, size in (
+        (subject_name, "Helvetica-Bold", 13.0),
+        (f"{test_title} - {mode}", "Helvetica-Bold", 11.5),
+        (f"Test Code : {test_code}" if test_code else "", "Helvetica", 10.0),
+    ) if line]
     subtitle_left = f"{test_title} - {test_date} (Max. Marks: {max_label})" if test_date else f"{test_title} (Max. Marks: {max_label})"
     subtitle_right = f"Class : {class_name}" if class_name else "Class :"
-    code_line = f"Test Code : {test_code}" if test_code else "Test Code : -"
 
     left_margin = 54
     right_margin = 54
@@ -1068,7 +1074,7 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         pagesize=A4,
         leftMargin=left_margin,
         rightMargin=right_margin,
-        topMargin=112,
+        topMargin=150,
         bottomMargin=36,
         title=f"Mark List - {test_title}",
     )
@@ -1093,17 +1099,17 @@ def export_mark_list_pdf(config: dict[str, Any], records: list[dict[str, Any]], 
         canvas_obj.setFillColor(colors.HexColor("#111827"))
         canvas_obj.setFont("Helvetica-Bold", 14.0)
         canvas_obj.drawString(left_margin, page_h - 46, "Mark List")
-        # Exam name centred under the title, e.g. "MITAKSHARA PRELIMS 2027 - Offline".
-        title_font, title_size = "Helvetica-Bold", 12.0
         max_title_w = page_w - left_margin - right_margin
-        while title_size > 8 and canvas_obj.stringWidth(centre_title, title_font, title_size) > max_title_w:
-            title_size -= 0.5
-        canvas_obj.setFont(title_font, title_size)
-        canvas_obj.drawCentredString(page_w / 2, page_h - 70, centre_title)
+        y = page_h - 76
+        for text, font, size in centre_lines:
+            while size > 7 and canvas_obj.stringWidth(text, font, size) > max_title_w:
+                size -= 0.5
+            canvas_obj.setFont(font, size)
+            canvas_obj.drawCentredString(page_w / 2, y, text)
+            y -= size + 6
         canvas_obj.setFont("Helvetica", 9.5)
-        canvas_obj.drawString(left_margin, page_h - 90, subtitle_left)
-        canvas_obj.drawRightString(page_w - right_margin, page_h - 90, subtitle_right)
-        canvas_obj.drawString(left_margin, page_h - 104, code_line)
+        canvas_obj.drawString(left_margin, page_h - 138, subtitle_left)
+        canvas_obj.drawRightString(page_w - right_margin, page_h - 138, subtitle_right)
         canvas_obj.restoreState()
 
     name_style = ParagraphStyle(

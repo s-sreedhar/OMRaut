@@ -2625,7 +2625,7 @@ class MainWindow(QMainWindow):
             return
         try:
             _institute, logo = self.sheet_branding()
-            written = export_all(self.config, records, folder, value, logo=logo)
+            written = export_all(self._export_config(), records, folder, value, logo=logo)
         except Exception as exc:
             alert(self, "Export failed", str(exc), "bad")
             return
@@ -2640,6 +2640,15 @@ class MainWindow(QMainWindow):
         alert(self, "Set a test code first", "Every exam needs a test code. Choose one for this test; it is printed on the mark list.", "warn")
         self.assign_test_code()
         return bool(str(self.config["test"].get("test_code") or "").strip())
+
+    def _export_config(self) -> dict[str, Any]:
+        """The test config for reports, with the subject its test code is mapped to (shown on the Mark List)."""
+        config = dict(self.config)
+        code = str(config["test"].get("test_code") or "")
+        entry = next((e for e in self.repo.test_codes() if e["code"] == code), None) if code else None
+        if entry and entry.get("subject"):
+            config["test"] = {**config["test"], "test_code_subject": entry["subject"]}
+        return config
 
     def download_test_results(self):
         """Save the ranked Mark List PDF for every batch of the selected exam."""
@@ -2713,9 +2722,9 @@ class MainWindow(QMainWindow):
             exporter = export_function(kind)
             if kind in PDF_EXPORT_KINDS:
                 _institute, logo = self.sheet_branding()
-                saved = exporter(self.config, records, path, logo=logo)
+                saved = exporter(self._export_config(), records, path, logo=logo)
             else:
-                saved = exporter(self.config, records, path)
+                saved = exporter(self._export_config(), records, path)
             if confirm(self, "Export complete", f"Saved <b>{saved.name}</b>.", "Open file", "Close"):
                 QDesktopServices.openUrl(QUrl.fromLocalFile(str(saved.resolve())))
         except Exception as exc:
