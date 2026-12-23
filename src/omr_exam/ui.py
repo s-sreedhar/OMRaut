@@ -963,7 +963,7 @@ class MainWindow(QMainWindow):
             code_entry = next((e for e in self.repo.test_codes() if e["code"] == code), None) if code else None
             self.test_info.setText(f"Class {c['test']['class']} · {', '.join(c['test']['subjects'])}"
                                    + (f" · Test code {code}" + (f" ({code_entry['subject']})" if code_entry else "") if code
-                                      else " · No test code yet: set one"))
+                                      else " · No test code"))
             self.test_code_button.setText(f"Test code: {code}" if code else "Set test code")
             self.fact_labels["questions"].setText(str(len(c["questions"])))
             self.fact_labels["options"].setText(", ".join(map(str, c["sheet"]["options"])))
@@ -1104,16 +1104,6 @@ class MainWindow(QMainWindow):
         except Exception as exc:
             alert(self, "This file could not be imported", str(exc), "bad")
             return
-        if not str(config["test"].get("test_code") or "").strip():
-            # Every exam needs a test code: ask for one before the test is saved.
-            dialog = TestCodePickerDialog(self.repo, config, self, manage_codes=self.manage_test_codes)
-            if not dialog.exec():
-                self.toast("Import cancelled: every test needs a test code")
-                return
-            config["test"]["test_code"] = dialog.selected_code
-            if dialog.selected_test_name:
-                config["test"]["test_name"] = dialog.selected_test_name
-            config["test"]["mode"] = dialog.selected_mode
         try:
             test_id = self.repo.save_test(config)
             self.refresh_tests(test_id)
@@ -2637,14 +2627,6 @@ class MainWindow(QMainWindow):
                    "Open folder", "Close"):
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
-    def _ensure_test_code(self) -> bool:
-        """Every exam must have a test code before results are exported; ask for one if it is missing."""
-        if not self.config or str(self.config["test"].get("test_code") or "").strip():
-            return bool(self.config)
-        alert(self, "Set a test code first", "Every exam needs a test code. Choose one for this test; it is printed on the mark list.", "warn")
-        self.assign_test_code()
-        return bool(str(self.config["test"].get("test_code") or "").strip())
-
     def _export_config(self) -> dict[str, Any]:
         """The test config for reports, with the subject its test code is mapped to (shown on the Mark List)."""
         config = dict(self.config)
@@ -2659,8 +2641,6 @@ class MainWindow(QMainWindow):
         if not self.config or self.active_test_id is None:
             alert(self, "No test selected", "Select a test first.")
             return
-        if not self._ensure_test_code():
-            return
         records = self._combined_records()
         if records is None:
             return
@@ -2669,8 +2649,6 @@ class MainWindow(QMainWindow):
     def _exports_allowed(self) -> bool:
         if not self.config or not self.result_records:
             alert(self, "No results yet", "Scan a batch of sheets first.")
-            return False
-        if not self._ensure_test_code():
             return False
         if self.batch_id is not None:
             status = self.repo.batch_status(self.batch_id)
