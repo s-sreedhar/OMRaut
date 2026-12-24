@@ -12,9 +12,9 @@ The sidebar follows the work in order: **Home**, then **Prepare** (Tests, Studen
 
 ### Test codes (optional)
 
-Every sheet has a 4-digit **TEST CODE** box that students bubble in. In **Tests > Test codes** you can create codes, map each one to a subject (for example `1001` → Physics), edit or rename them, and remove them. Give a test its code in **New test** (the **Test code** list shows only codes mapped to the subjects you picked) or later with **Set test code** on the test's panel.
+When a test has a test code, its sheet carries a 4-digit **TEST CODE** box that students bubble in. A test without a code is printed without the box, so add the code before you print. In **Tests > Test codes** you can create codes, map each one to a subject (for example `1001` → Physics), edit or rename them, and remove them. Give a test its code in **New test** (the **Test code** list shows only codes mapped to the subjects you picked) or later with **Set test code** on the test's panel.
 
-When sheets are read, the bubbled code is looked up and compared with the test's code. In **Review**, a **TEST CODE** panel shows the sheet's code with its mapped subject next to the code given for the test. Sheets with a different code, a blank/unclear code, or (for a test without a code) a code mapped to another subject are flagged so you can correct the code or confirm the sheet.
+When sheets are read, the bubbled code is looked up and compared with the test's code. In **Review**, a **TEST CODE** panel shows the sheet's code with its mapped subject next to the code given for the test. Sheets with a different code or a blank/unclear code are flagged so you can correct the code or confirm the sheet.
 
 ## 2. Print answer sheets
 

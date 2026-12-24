@@ -111,17 +111,22 @@ def _create_layout_v3(config: dict[str, Any]) -> SheetLayout:
             bubbles.append(Bubble("answer", str(number), option, x, y))
             if row == 0:
                 olabs.append((option, x, start_y - 2.7))
-    # Header table: [student name][test code][set code][roll number]
+    # Header table: [student name][test code, only when the test has one][set code][roll number]
     digits = int(sheet["roll_number_digits"])
-    test_code_digits = V3_TEST_CODE_DIGITS
+    has_test_code = bool(str((config.get("test") or {}).get("test_code") or "").strip())
+    test_code_digits = V3_TEST_CODE_DIGITS if has_test_code else 0
     multi_set = len(sheet["set_codes"]) > 1
     roll_w = 6.2 + (digits - 1) * V3_DIGIT_COL_PITCH + 4.0
     set_columns = -(-len(sheet["set_codes"]) // V3_SET_ROWS)
     set_w = (6.2 + (set_columns - 1) * V3_DIGIT_COL_PITCH + 4.0) if multi_set else 0.0
-    test_code_w = 6.2 + (test_code_digits - 1) * V3_DIGIT_COL_PITCH + 4.0
-    name_w = (right - left) - roll_w - set_w - test_code_w
-    if name_w < 60.0:
+    code_space = 6.2 + (V3_TEST_CODE_DIGITS - 1) * V3_DIGIT_COL_PITCH + 4.0
+    # The name boxes, set and roll columns never move with the test code: sheets already printed keep
+    # reading correctly when a code is added or removed later. Without a code the name column takes its space.
+    name_box_w = (right - left) - roll_w - set_w - code_space
+    if name_box_w < 60.0:
         raise ValueError("Too many roll number digits for the sheet header")
+    test_code_w = code_space if has_test_code else 0.0
+    name_w = (right - left) - roll_w - set_w - test_code_w
     test_code_x = left + name_w
     set_x = test_code_x + test_code_w
     roll_x = set_x + set_w
@@ -142,9 +147,11 @@ def _create_layout_v3(config: dict[str, Any]) -> SheetLayout:
             bubbles.append(Bubble("set", "0", str(code), set_x + 6.2 + (idx // V3_SET_ROWS) * V3_DIGIT_COL_PITCH,
                                   V3_DIGIT_Y0 + (idx % V3_SET_ROWS) * V3_DIGIT_PITCH))
     name_box = None
-    identity = [("TEST CODE", test_code_x, V3_TABLE_TOP), ("ROLL NUMBER", roll_x, V3_TABLE_TOP)]
+    identity = [("ROLL NUMBER", roll_x, V3_TABLE_TOP)]
+    if has_test_code:
+        identity.insert(0, ("TEST CODE", test_code_x, V3_TABLE_TOP))
     if "name" in sheet.get("fields", []):
-        name_box = (left + 2.0, 32.5, name_w - 4.0, 10.0, 22)
+        name_box = (left + 2.0, 32.5, name_box_w - 4.0, 10.0, 22)
         identity.append(("NAME", left + 2.0, 38.0))
     regions = {
         "left": left, "right": right, "name_w": name_w, "set_columns": set_columns,

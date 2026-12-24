@@ -1461,13 +1461,15 @@ class ReviewPage(QWidget):
 
     def _build_test_code_section(self, row: int, image: QPixmap | None, flags: list[dict[str, Any]]) -> None:
         """Show the bubbled test code with its mapped subject next to the code given for this test."""
-        if not any(b.group == "test_code" for b in self._layout.bubbles):
+        printed = any(b.group == "test_code" for b in self._layout.bubbles)
+        issues = [flag for flag in flags if flag.get("kind") in TEST_CODE_KINDS or flag.get("group") == "test_code"]
+        # A test without a code has no box on its sheet; sheets read earlier may still carry a code to check.
+        if not printed and not issues and not self._test_code_for(row):
             self.test_code_edit = None
             return
         add = self.inspector.addWidget
         add(label("TEST CODE", "eyebrow"))
-        issues = [flag for flag in flags if flag.get("kind") in TEST_CODE_KINDS or flag.get("group") == "test_code"]
-        if image is not None and issues:
+        if image is not None and issues and printed:
             crop = self._crop(image, self._group_rect(image, "test_code", None, (3, 3, 3, 3)), 292, 150)
             if crop is not None:
                 picture = QLabel()

@@ -107,7 +107,8 @@ class NewTestDialog(QDialog):
         self.manage_test_codes_handler = manage_test_codes
         self.test_code = combo(240)
         self.test_code.setAccessibleName("Test code")
-        self.test_code.setToolTip("Optional: the code students bubble in the TEST CODE box. Review flags sheets with a different code.")
+        self.test_code.setToolTip("Optional: the code students bubble in the TEST CODE box. Review flags sheets with a different code. "
+                                  "Without a code, the box is not printed on the sheet.")
         self.test_name, self.mode = mark_list_detail_fields()
         self.date = QDateEdit(QDate.currentDate()); self.date.setCalendarPopup(True); self.date.setDisplayFormat("d MMM yyyy")
         self.date.setAccessibleName("Test date")
@@ -1770,12 +1771,15 @@ class TestCodePickerDialog(AppDialog):
         entry = next((item for item in self.repo.test_codes() if item["code"] == data), None)
         subjects = {str(s).casefold() for s in self.config["test"].get("subjects", [])}
         if not data:
-            self.note.setText("No test code: sheets are not checked against a code, and the Mark List omits it.")
+            self.note.setText("No test code: the answer sheet is printed without a TEST CODE box, and the Mark List omits it.")
         elif entry and entry["subject"].casefold() not in subjects:
             self.note.setText(f"<span style='color:{theme.BAD}'>Code {data} is mapped to {entry['subject']}, "
                               f"which is not a subject of this test.</span>")
         else:
-            self.note.setText(f"Code {data} · {entry['subject'] if entry else 'not in the catalog'}")
+            text = f"Code {data} · {entry['subject'] if entry else 'not in the catalog'}"
+            if not str(self.config["test"].get("test_code") or "").strip():
+                text += ". Sheets printed before now have no TEST CODE box: print them again."
+            self.note.setText(text)
 
     def _accept(self):
         data = self.picker.currentData() or ""

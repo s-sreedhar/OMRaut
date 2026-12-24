@@ -1,6 +1,6 @@
 """QualifyIAS-format page drawing (answer grid version 3).
 
-Header table (name / set code / roll number), left invigilator panel, red
+Header table (name / test code when the test has one / set code / roll number), left invigilator panel, red
 bubbles and an institute footer. Every bubble position comes from ``layout`` so the reader and the
 printed page stay in step."""
 from __future__ import annotations
@@ -87,11 +87,13 @@ def draw_page(pdf: Any, layout: SheetLayout, config: dict[str, Any], logo_info: 
     rect(left, top, right - left, bottom - top, width=0.9)
     line(left, top + 4.5, right, top + 4.5, 0.6)
     multi_set = r["set_w"] > 0
-    for x in [r["test_code_x"], *([r["set_x"]] if multi_set else []), r["roll_x"]]:
+    has_test_code = r["test_code_w"] > 0
+    for x in [*([r["test_code_x"]] if has_test_code else []), *([r["set_x"]] if multi_set else []), r["roll_x"]]:
         line(x, top, x, bottom, 0.6)
     mid = lambda x, w: x + w / 2
     label("STUDENT NAME", mid(left, r["name_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
-    label("TEST CODE", mid(r["test_code_x"], r["test_code_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
+    if has_test_code:
+        label("TEST CODE", mid(r["test_code_x"], r["test_code_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")
     if multi_set:
         label("SET CODE", mid(r["set_x"], r["set_w"]), top + 3.1, 4.6, font="Helvetica-Bold", color=BRAND, align="center")
     label("ROLL NUMBER", mid(r["roll_x"], r["roll_w"]), top + 3.1, 5.4, font="Helvetica-Bold", color=BRAND, align="center")

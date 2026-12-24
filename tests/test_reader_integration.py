@@ -15,7 +15,7 @@ from omr_exam.test_builder import create_test_config
 def _filled_sheet(tmp_path):
     config = create_test_config(title="Reader QA", test_date="2026-11-10", class_name="QA", subject="Test",
                                 question_count=3, options=["A", "B", "C", "D"], roll_number_digits=4,
-                                set_codes=["A", "B"], columns=1)
+                                set_codes=["A", "B"], columns=1, test_code="4829")
     pdf_path = generate_sheet_pdf(config, tmp_path / "qa.pdf")
     document = fitz.open(pdf_path)
     pix = document[0].get_pixmap(matrix=fitz.Matrix(300 / 72, 300 / 72), alpha=False)

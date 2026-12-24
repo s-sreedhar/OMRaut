@@ -72,7 +72,7 @@ def test_long_text_logo_and_field_variants_do_not_overlap(tmp_path):
 
 
 def test_qualifyias_format_header_footer_and_fields(tmp_path):
-    config = build_from_template(TEMPLATES[7], title="FLT 1", class_name="UPSC", subjects=["GS"])
+    config = build_from_template(TEMPLATES[7], title="FLT 1", class_name="UPSC", subjects=["GS"], test_code="1001")
     path = generate_sheet_pdf(config, tmp_path / "q.pdf")
     doc = fitz.open(str(path))
     text = doc[0].get_text()
@@ -90,3 +90,26 @@ def test_qualifyias_format_header_footer_and_fields(tmp_path):
     assert len(tc_bubbles) == 40
     assert {b.index for b in tc_bubbles} == {"0", "1", "2", "3"}
     assert {b.value for b in tc_bubbles} == {str(d) for d in range(10)}
+
+
+@pytest.mark.parametrize("template", TEMPLATES, ids=lambda t: str(getattr(t, "key", t))[:20])
+def test_test_code_box_is_printed_only_when_the_test_has_a_code(tmp_path, template):
+    from omr_exam.layout import create_layout
+
+    def make(**extra):
+        return build_from_template(template, title="T", class_name="C", subjects=["GS"], fields=["name"], **extra)
+
+    without, with_code = make(), make(test_code="1001")
+    path = generate_sheet_pdf(without, tmp_path / "without.pdf")
+    with fitz.open(str(path)) as doc:
+        assert all("TEST CODE" not in page.get_text() for page in doc)
+    assert _problems(path) == []
+    path = generate_sheet_pdf(with_code, tmp_path / "with.pdf")
+    with fitz.open(str(path)) as doc:
+        assert "TEST CODE" in doc[0].get_text()
+    assert _problems(path) == []
+    # Everything else stays put, so already printed sheets still read after a code is added or removed.
+    a, b = create_layout(without), create_layout(with_code)
+    assert not any(x.group == "test_code" for x in a.bubbles)
+    assert list(a.bubbles) == [x for x in b.bubbles if x.group != "test_code"]
+    assert a.name_box == b.name_box

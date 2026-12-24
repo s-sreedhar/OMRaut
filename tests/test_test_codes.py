@@ -216,3 +216,47 @@ def test_only_one_new_test_button_is_visible_per_screen(tmp_path):
     window.show_page("tests")
     assert visible_new_test_buttons()                      # the Tests page always offers one
     window.close()
+
+
+def test_sheets_of_a_test_without_a_code_scan_clean_and_hide_the_code_panel(tmp_path):
+    pytest.importorskip("PySide6")
+    from PySide6.QtWidgets import QApplication
+    from omr_exam.reader import read_image
+    from omr_exam.theme import apply_light_theme
+    from omr_exam.ui import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    apply_light_theme(app)
+    window = MainWindow(str(tmp_path / "data" / "omr.sqlite3"))
+    window.repo.save_test_code("2002", "Chemistry")
+    config = _config()
+    paths = _scan_with_code(tmp_path, config, [""])
+    window.refresh_tests(window.repo.save_test(config))
+    window._process_scan_files(paths)
+    record = window.repo.results_for_batch(window.batch_id)[0]
+    assert record["roll_number"] == "000001" and record["test_code"] == ""
+    assert not record["review_required"] and record["flags"] == []
+
+    page = window.review_page
+    window.show_page("review")
+    page.select_row(0)
+    assert page.test_code_edit is None
+    # A code stored by an earlier version stays visible so its flag can be resolved.
+    page.records[0]["test_code"] = "2002"
+    page._row = -1
+    page.select_row(0)
+    assert page.test_code_edit is not None and page.test_code_edit.text() == "2002"
+    window.close()
+
+    # A sheet printed earlier with the box still reads for a test that has no code.
+    old = tmp_path / "old"
+    old.mkdir()
+    image = cv2_read(_scan_with_code(old, _config(test_code="1001"), ["1001"])[0])
+    result = read_image(image, config)
+    assert result.roll_number == "000001" and result.test_code is None and result.flags == []
+    assert all(result.answers.values())
+
+
+def cv2_read(path):
+    import cv2
+    return cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
